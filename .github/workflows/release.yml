@@ -1,0 +1,143 @@
+name: Release
+
+# Publishes the two changed packages, midnight-js-types and midnight-js-contracts, as files of a GitHub release.
+#
+# Push a tag `v<version>` on a commit of `main`, where <version> is the one in both packages' package.json with `-` in
+# place of `+`: version 5.0.1+umbradb.1 is the tag v5.0.1-umbradb.1. A pull request or a manual run does everything
+# except publish; the files are the run's artifact.
+
+on:
+  push:
+    tags: ['v*-umbradb.*']
+  pull_request:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    name: Test and pack
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the tag's commit is looked up on main
+
+      - name: Read the version
+        run: |
+          VERSION=$(jq -r .version packages/types/package.json)
+          if [ "$(jq -r .version packages/contracts/package.json)" != "$VERSION" ]; then
+            echo "::error::The two packages have different versions."
+            exit 1
+          fi
+          echo "FILE_VERSION=${VERSION/+/-}" >> "$GITHUB_ENV"
+
+      - name: Check the tag
+        if: github.event_name == 'push'
+        run: |
+          if [ "$GITHUB_REF_NAME" != "v$FILE_VERSION" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME, but the packages' version asks for v$FILE_VERSION."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::The tagged commit is not on main."
+            exit 1
+          fi
+
+      # No cache: a release is built from the lock file and the tagged commit alone.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
+      - name: Enable corepack
+        run: corepack enable
+
+      - name: Install
+        run: yarn install --immutable
+
+      - name: Build
+        run: yarn turbo run build --filter=@midnight-ntwrk/midnight-js-types --filter=@midnight-ntwrk/midnight-js-contracts
+
+      # Before the tests, so nothing they write can reach the files. `publish` still waits for them.
+      - name: Pack
+        run: |
+          mkdir "$RUNNER_TEMP/release"
+          for PACKAGE in types contracts; do
+            yarn workspace "@midnight-ntwrk/midnight-js-$PACKAGE" pack \
+              --out "$RUNNER_TEMP/release/midnight-ntwrk-midnight-js-$PACKAGE-$FILE_VERSION.tgz"
+          done
+          sha256sum "$RUNNER_TEMP"/release/*.tgz
+
+      # The rest of midnight-js comes from npm and asks for types 5.0.1: it has to take this copy, not a second one.
+      - name: Install the files in an empty project
+        run: |
+          mkdir "$RUNNER_TEMP/project" && cd "$RUNNER_TEMP/project"
+          npm init -y > /dev/null
+          npm install "$RUNNER_TEMP"/release/*.tgz \
+            "@midnight-ntwrk/midnight-js-fetch-zk-config-provider@${FILE_VERSION%%-*}" \
+            "@midnight-ntwrk/midnight-js-utils@${FILE_VERSION%%-*}"
+          COPIES=$(find node_modules -path '*/@midnight-ntwrk/midnight-js-types/package.json')
+          echo "$COPIES"
+          if [ "$(echo "$COPIES" | wc -l)" -ne 1 ]; then
+            echo "::error::npm installed more than one copy of midnight-js-types."
+            exit 1
+          fi
+          node --input-type=module -e "
+            const { submitTx } = await import('@midnight-ntwrk/midnight-js-contracts');
+            if (typeof submitTx !== 'function') throw new Error('an export is missing');
+            console.log('the packed files install and load');
+          "
+
+      - name: Test
+        run: yarn turbo run test --filter=@midnight-ntwrk/midnight-js-types --filter=@midnight-ntwrk/midnight-js-contracts
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: midnight-js
+          path: ${{ runner.temp }}/release/*.tgz
+          if-no-files-found: error
+
+  publish:
+    name: Publish
+    needs: package
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: midnight-js
+          path: release
+
+      # Projects pin the files by their hash, so a published file is never replaced: this fails when the release exists.
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          {
+            echo "Install both files, in \`package.json\`:"
+            echo
+            echo '```json'
+            echo '"dependencies": {'
+            URL="$GITHUB_SERVER_URL/$GH_REPO/releases/download/$TAG"
+            echo "  \"@midnight-ntwrk/midnight-js-contracts\": \"$URL/midnight-ntwrk-midnight-js-contracts-${TAG#v}.tgz\","
+            echo "  \"@midnight-ntwrk/midnight-js-types\": \"$URL/midnight-ntwrk-midnight-js-types-${TAG#v}.tgz\""
+            echo '}'
+            echo '```'
+            echo
+            echo "Every other midnight-js package comes from npm, at version ${TAG#v}" | sed 's/-umbradb.*/./'
+          } > notes.md
+          gh release create "$TAG" release/*.tgz --verify-tag --title "midnight-js ${TAG#v}" --notes-file notes.md

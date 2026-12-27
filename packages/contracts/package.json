@@ -1,6 +1,6 @@
 {
   "name": "@midnight-ntwrk/midnight-js-contracts",
-  "version": "5.0.1",
+  "version": "5.0.1+umbradb.1",
   "type": "module",
   "description": "MidnightJS module for interacting with contracts",
   "types": "dist/index.d.ts",
@@ -11,7 +11,11 @@
     }
   },
   "sideEffects": false,
-  "repository": "git@github.com:midnight-ntwrk/artifacts",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/midnight-experiments/midnight-js.git",
+    "directory": "packages/contracts"
+  },
   "packageManager": "yarn@4.14.1",
   "author": "IOHK",
   "license": "Apache-2.0",
