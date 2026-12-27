@@ -34,7 +34,7 @@ import type { FinalizedTxRead,Ledger8FinalizedTxData } from '../versioned';
 // and `FinalizedTxRecord` by hand — that is what makes the check meaningful.
 type Ledger9FinalizedTxDataFixture = {
   readonly era: 'v9';
-  readonly tx: LedgerTransaction<'Finalized', 'v9'>;
+  readonly tx?: LedgerTransaction<'Finalized', 'v9'>;
   readonly status: TxStatus;
   readonly txId: TransactionId;
   readonly identifiers: readonly TransactionId[];
@@ -54,7 +54,7 @@ type Ledger9FinalizedTxDataFixture = {
 // covered only by the discriminant check.
 type Ledger8FinalizedTxDataFixture = {
   readonly era: 'v8';
-  readonly tx: LedgerTransaction<'Finalized', 'v8'>;
+  readonly tx?: LedgerTransaction<'Finalized', 'v8'>;
   readonly status: TxStatus;
   readonly txId: TransactionId;
   readonly identifiers: readonly TransactionId[];

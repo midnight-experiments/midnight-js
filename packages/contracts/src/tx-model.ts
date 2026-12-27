@@ -238,7 +238,8 @@ export interface Ledger9FoundDeployTxData<C extends Contract.Any> {
    */
   readonly era: 'v9';
   /**
-   * The data of the deploy transaction that is visible on the blockchain.
+   * The data of the deploy transaction that is visible on the blockchain. `public.tx` is
+   * absent when the public data provider keeps no transaction bytes for the deploy.
    */
   readonly public: FoundDeployTxPublicData;
   /**

@@ -35,15 +35,19 @@ import type { FinalizedTxRecord, Ledger9FinalizedTxData } from './midnight-types
  */
 export interface Ledger8FinalizedTxData extends FinalizedTxRecord {
   readonly era: 'v8';
-  /** The finalized transaction, as a v8 handle. */
-  readonly tx: LedgerTransaction<'Finalized', 'v8'>;
+  /**
+   * The finalized transaction, as a v8 handle. Absent when the provider keeps no transaction
+   * bytes for this record.
+   */
+  readonly tx?: LedgerTransaction<'Finalized', 'v8'>;
 }
 
 /**
  * A finalized transaction record, discriminated by which ledger runtime
  * produced it. Both variants carry identical metadata and a {@link FinalizedTx}
  * handle of their own era, so narrowing on `era` narrows `tx.era` with it.
- * Read the transaction with your own ledger copy: `record.tx.deserialize({ v9: Transaction })`.
+ * Read the transaction with your own ledger copy: `record.tx?.deserialize({ v9: Transaction })`.
+ * A provider that keeps no transaction bytes leaves `tx` out; the other fields are still set.
  *
  * The providers in this framework resolve `era` from the record's own
  * `protocolVersion` at the one construction point per provider, and throw
