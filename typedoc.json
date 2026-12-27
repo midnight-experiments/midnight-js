@@ -1,0 +1,49 @@
+{
+  "name": "Midnight.js API Reference",
+  "includeVersion": true,
+  "hideGenerator": true,
+  "out": "docs/api/midnight-js",
+  "readme": "docs/README_API.md",
+  "excludePrivate": true,
+  "entryPoints": ["packages/*"],
+  "entryPointStrategy": "packages",
+  "exclude": ["packages/compact"],
+  "externalSymbolLinkMappings": {
+    "@midnight-ntwrk/midnight-js-types": {
+      "ProofProvider": "#",
+      "PublicDataProvider": "#",
+      "PrivateStateProvider": "#",
+      "ZKConfigProvider": "#",
+      "ZKConfigProvider.getProverKey": "#",
+      "ZKConfigProvider.getVerifierKey": "#",
+      "ZKConfigProvider.getZKIR": "#"
+    },
+    "@midnightntwrk/ledger-v9": {
+      "*": "https://github.com/midnightntwrk/midnight-ledger"
+    },
+    "@midnight-ntwrk/compact-js": {
+      "*": "https://github.com/midnightntwrk/midnight-sdk"
+    },
+    "@midnight-ntwrk/compact-runtime": {
+      "*": "https://github.com/LFDT-Minokawa/compact"
+    },
+    "@midnight-ntwrk/platform-js": {
+      "*": "https://github.com/midnightntwrk/midnight-sdk"
+    },
+    "@midnightntwrk/onchain-runtime-v4": {
+      "*": "https://github.com/midnightntwrk/midnight-ledger"
+    },
+    "@apollo/client": {
+      "ApolloClient": "#"
+    },
+    "level": {
+      "Level": "#"
+    },
+    "pino": {
+      "pino.Logger": "#"
+    },
+    "effect": {
+      "ManagedRuntime": "#"
+    }
+  }
+}

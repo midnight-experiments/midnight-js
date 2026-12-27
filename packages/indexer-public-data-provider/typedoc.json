@@ -1,0 +1,15 @@
+{
+  "extends": [
+    "../../typedoc.base.json"
+  ],
+  "readme": "none",
+  "entryPoints": [
+    "src/index.ts"
+  ],
+  "intentionallyNotExported": [
+    "ContractBalance"
+  ],
+  "projectDocuments": [
+    "docs/*.md"
+  ]
+}

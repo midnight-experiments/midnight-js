@@ -1,0 +1,17 @@
+{
+  "extends": [
+    "../../typedoc.base.json"
+  ],
+  "readme": "none",
+  "entryPoints": [
+    "src/index.ts"
+  ],
+  "projectDocuments": [
+    "docs/*.md"
+  ],
+  "intentionallyNotExported": [
+    "TypeId",
+    "Ledger9SubmitCallTxProviders",
+    "CachedStateIdentity"
+  ]
+}

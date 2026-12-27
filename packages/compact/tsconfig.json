@@ -1,0 +1,16 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "./src",
+    "outDir": "./dist",
+    "esModuleInterop": true,
+    "strictPropertyInitialization": false,
+    "moduleResolution": "nodenext",
+    "module": "NodeNext",
+    "types": ["node"]
+  },
+  "include": [
+    "./src/**/*.mts",
+    "./src/**/*.ts"
+  ]
+}

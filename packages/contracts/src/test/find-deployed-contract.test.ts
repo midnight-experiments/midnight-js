@@ -1,0 +1,546 @@
+/*
+ * This file is part of midnight-js.
+ * Copyright (C) Midnight Foundation
+ * SPDX-License-Identifier: Apache-2.0
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ * http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { InvalidArgumentError, PROTOCOL_ERROR_CODES, UnknownLedgerEraError } from '@midnight-ntwrk/midnight-js-protocol/errors';
+import { type Contract } from '@midnight-ntwrk/midnight-js-protocol/v9/compact-js';
+import { ContractOperation } from '@midnight-ntwrk/midnight-js-protocol/v9/compact-runtime';
+import type * as midnightJsTypes from '@midnight-ntwrk/midnight-js-types';
+import type * as MidnightJsUtils from '@midnight-ntwrk/midnight-js-utils';
+import { CONTRACTS_ERROR_CODES, hasErrorCode } from '@midnight-ntwrk/midnight-js-utils';
+import { assert, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { ContractNotFoundError, ContractTypeError, EraInvariantViolationError, EraMismatchError, PrivateStateNotFoundError } from '../errors';
+import { findDeployedContract, type Ledger9FoundContract } from '../find-deployed-contract';
+import { toStoredLedger8SigningKey } from '../internal/ledger8-signing-key';
+import {
+  contractStateAndParametersReadStub,
+  contractStateReadStub,
+  contractStatesOf,
+  createMockCompiledContract,
+  createMockContractAddress,
+  createMockContractState,
+  createMockFinalizedTxData,
+  createMockLedger8FinalizedTxData,
+  createMockPrivateStateId,
+  createMockProviders,
+  createMockSigningKey,
+  createMockVerifierKeys,
+  separateContractStates
+} from './test-mocks';
+
+vi.mock('../tx-interfaces', () => ({
+  createCircuitCallTxInterface: vi.fn().mockReturnValue({ call: 'mock-call-interface' })
+}));
+
+vi.mock('../governance/tx-interfaces', () => ({
+  createCircuitMaintenanceTxInterfaces: vi.fn().mockReturnValue({ maintenance: 'mock-maintenance-interfaces' }),
+  createContractMaintenanceTxInterface: vi.fn().mockReturnValue({ contractMaintenance: 'mock-contract-maintenance' })
+}));
+
+// The framework decodes the read with its own runtime; the mock contract state stands in for the result.
+const deserializeLedger9CompactContractState = vi.hoisted(() => vi.fn());
+
+vi.mock('@midnight-ntwrk/midnight-js-utils', async (importOriginal) => ({
+  ...(await importOriginal<typeof MidnightJsUtils>()),
+  deserializeLedger9CompactContractState
+}));
+
+vi.mock('@midnight-ntwrk/midnight-js-types', async (importOriginal) => {
+  const actual = await importOriginal<typeof midnightJsTypes>();
+  return {
+    ...actual,
+    getProvableCircuitIds: vi.fn().mockReturnValue(['testCircuit'])
+  };
+});
+
+describe('findDeployedContract', () => {
+  let providers: ReturnType<typeof createMockProviders>;
+  let contractAddress: ReturnType<typeof createMockContractAddress>;
+  let compiledContract: ReturnType<typeof createMockCompiledContract>;
+  let finalizedTxData: ReturnType<typeof createMockFinalizedTxData>;
+  let contractState: ReturnType<typeof createMockContractState>;
+  let verifierKeys: ReturnType<typeof createMockVerifierKeys>;
+
+  const setupCommonMocks = () => {
+    vi.mocked(providers.publicDataProvider.watchForDeployTxData).mockResolvedValue(finalizedTxData);
+    deserializeLedger9CompactContractState.mockReturnValue(contractState);
+    vi.mocked(providers.publicDataProvider.queryDeployContractState).mockResolvedValue(contractStateReadStub('v9'));
+    vi.mocked(providers.publicDataProvider.queryContractState).mockResolvedValue(contractStateAndParametersReadStub('v9'));
+    vi.mocked(providers.zkConfigProvider.getVerifierKeys).mockResolvedValue(verifierKeys);
+  };
+
+  const expectBasicResult = (result: Ledger9FoundContract<Contract.Any>) => {
+    expect(result).toBeDefined();
+    // IDENTITY, not shape: the handle promises the artifact the caller passed
+    // and the address it asked for. A key-set parity gate proves both members
+    // exist and cannot tell either from a copy, or from the address the
+    // indexer happened to echo back on the deploy record.
+    expect(result.compiledContract).toBe(compiledContract);
+    expect(result.contractAddress).toBe(contractAddress);
+    expect(result.deployTxData).toBeDefined();
+    expect(result.deployTxData.public.contractAddress).toBe(contractAddress);
+    assert(result.deployTxData.public.era === 'v9');
+    expect(result.deployTxData.public.initialContractState.era).toBe('v9');
+    expect(result.deployTxData.public.initialContractState.serialize()).toEqual(
+      contractStateReadStub('v9').contractState.serialize()
+    );
+    expect(result.callTx).toBeDefined();
+    expect(result.circuitMaintenanceTx).toBeDefined();
+    expect(result.contractMaintenanceTx).toBeDefined();
+  };
+
+  const expectCommonProviderCalls = () => {
+    expect(providers.publicDataProvider.watchForDeployTxData).toHaveBeenCalledWith(contractAddress);
+    expect(providers.publicDataProvider.queryDeployContractState).toHaveBeenCalledWith(contractAddress);
+    expect(providers.publicDataProvider.queryContractState).toHaveBeenCalledWith(contractAddress);
+    expect(providers.zkConfigProvider.getVerifierKeys).toHaveBeenCalledWith(['testCircuit']);
+  };
+
+  beforeEach(() => {
+    providers = createMockProviders();
+    contractAddress = createMockContractAddress();
+    compiledContract = createMockCompiledContract();
+    finalizedTxData = createMockFinalizedTxData();
+    contractState = createMockContractState();
+    verifierKeys = createMockVerifierKeys();
+
+    setupCommonMocks();
+  });
+
+  describe('a deploy record with no readable era tag', () => {
+    const rejectionOf = async (): Promise<unknown> =>
+      findDeployedContract(providers, { compiledContract, contractAddress }).then(
+        () => undefined,
+        (error: unknown) => error
+      );
+
+    it('rejects an untagged deploy record, the pre-5.0.0 shape', async () => {
+      const { era: _dropped, ...untaggedRecord } = finalizedTxData;
+      // @ts-expect-error the pre-5.0.0 record carries no version
+      vi.mocked(providers.publicDataProvider.watchForDeployTxData).mockResolvedValue(untaggedRecord);
+
+      const rejection = await rejectionOf();
+
+      assert(rejection instanceof UnknownLedgerEraError);
+      expect(hasErrorCode(rejection, PROTOCOL_ERROR_CODES.UNKNOWN_LEDGER_ERA)).toBe(true);
+      expect(rejection.requestedVersion).toBeUndefined();
+    });
+  });
+
+  describe('a v9 deploy record whose deploy state is served from the other era', () => {
+    it('refuses the attach rather than reporting a v8 state as the v9 initial state', async () => {
+      vi.mocked(providers.publicDataProvider.queryDeployContractState).mockResolvedValue(contractStateReadStub('v8'));
+
+      const rejection = await findDeployedContract(providers, { compiledContract, contractAddress }).then(
+        () => undefined,
+        (error: unknown) => error
+      );
+
+      assert(rejection instanceof EraInvariantViolationError);
+      expect(rejection.method).toBe('queryDeployContractState');
+      expect(rejection.expected).toBe('v9');
+      expect(rejection.received).toBe('v8');
+      expect(rejection.contractAddress).toBe(contractAddress);
+      expect(rejection.message).toContain(contractAddress);
+    });
+  });
+
+  describe('a v9 deploy record whose deploy state carries no era tag', () => {
+    it('rejects the untagged deploy state as the shape of a pre-5.0.0 provider, not as the other era', async () => {
+      providers.publicDataProvider.queryDeployContractState = vi.fn().mockResolvedValue(contractState);
+
+      const rejection = await findDeployedContract(providers, { compiledContract, contractAddress }).then(
+        () => undefined,
+        (error: unknown) => error
+      );
+
+      assert(rejection instanceof UnknownLedgerEraError);
+      expect(hasErrorCode(rejection, PROTOCOL_ERROR_CODES.UNKNOWN_LEDGER_ERA)).toBe(true);
+      expect(rejection.requestedVersion).toBeUndefined();
+      expect(rejection.context).toBe('queryDeployContractState');
+    });
+
+    it('rejects a deploy state that is not an object with the coded error naming the operation, not a TypeError', async () => {
+      providers.publicDataProvider.queryDeployContractState = vi.fn().mockResolvedValue('v9');
+
+      const rejection = await findDeployedContract(providers, { compiledContract, contractAddress }).then(
+        () => undefined,
+        (error: unknown) => error
+      );
+
+      assert(rejection instanceof UnknownLedgerEraError);
+      expect(hasErrorCode(rejection, PROTOCOL_ERROR_CODES.UNKNOWN_LEDGER_ERA)).toBe(true);
+      expect(rejection.requestedVersion).toBeUndefined();
+      expect(rejection.context).toBe('queryDeployContractState');
+    });
+  });
+
+  describe('a contract deployed before the ledger fork, found with recompiled artifacts', () => {
+    const ledger8DeployRecord = createMockLedger8FinalizedTxData();
+
+    beforeEach(() => {
+      vi.mocked(providers.publicDataProvider.watchForDeployTxData).mockResolvedValue(ledger8DeployRecord);
+      vi.mocked(providers.privateStateProvider.getSigningKey).mockResolvedValue(null);
+      vi.mocked(providers.privateStateProvider.setSigningKey).mockResolvedValue(undefined);
+    });
+
+    it('attaches and reports the deploy record tagged v8 with the contract address', async () => {
+      const result = await findDeployedContract(providers, { compiledContract, contractAddress });
+
+      expect(result.contractAddress).toBe(contractAddress);
+      expect(result.deployTxData.public.era).toBe('v8');
+      expect(result.deployTxData.public.contractAddress).toBe(contractAddress);
+      expect(result.deployTxData.public.txId).toBe(ledger8DeployRecord.txId);
+      expect(result.callTx).toBeDefined();
+      expect(result.circuitMaintenanceTx).toBeDefined();
+      expect(result.contractMaintenanceTx).toBeDefined();
+    });
+
+    it('reports the deploy-time state as served, as bytes the caller decodes', async () => {
+      const deployState = contractStateReadStub('v8');
+      vi.mocked(providers.publicDataProvider.queryDeployContractState).mockResolvedValue(deployState);
+
+      const result = await findDeployedContract(providers, { compiledContract, contractAddress });
+
+      assert(result.deployTxData.public.era === 'v8');
+      expect(result.deployTxData.public.initialContractState.era).toBe('v8');
+      expect(result.deployTxData.public.initialContractState.serialize()).toEqual(deployState.contractState.serialize());
+      expect(providers.publicDataProvider.queryDeployContractState).toHaveBeenCalledWith(contractAddress);
+      expect(providers.zkConfigProvider.getVerifierKeys).toHaveBeenCalledWith(['testCircuit']);
+    });
+
+    it('reports a deploy-time state a later update wrote in the v9 ledger with its own era', async () => {
+      vi.mocked(providers.publicDataProvider.queryDeployContractState).mockResolvedValue(contractStateReadStub('v9'));
+
+      const result = await findDeployedContract(providers, { compiledContract, contractAddress });
+
+      assert(result.deployTxData.public.era === 'v8');
+      expect(result.deployTxData.public.initialContractState.era).toBe('v9');
+    });
+
+    it('samples and stores a signing key when none is stored, exactly as for a current-era deploy', async () => {
+      const result = await findDeployedContract(providers, { compiledContract, contractAddress });
+
+      expect(providers.privateStateProvider.setSigningKey).toHaveBeenCalledTimes(1);
+      expect(providers.privateStateProvider.setSigningKey).toHaveBeenCalledWith(
+        contractAddress,
+        result.deployTxData.private.signingKey
+      );
+    });
+
+    it('keeps the signing key the pre-fork deploy stored and writes none', async () => {
+      const storedByPreForkDeploy = toStoredLedger8SigningKey('ab'.repeat(32));
+      vi.mocked(providers.privateStateProvider.getSigningKey).mockResolvedValue(storedByPreForkDeploy);
+
+      const result = await findDeployedContract(providers, { compiledContract, contractAddress });
+
+      expect(result.deployTxData.private.signingKey).toEqual(storedByPreForkDeploy);
+      expect(providers.privateStateProvider.setSigningKey).not.toHaveBeenCalled();
+    });
+
+    it('stores a supplied signing key once and reports it', async () => {
+      const signingKey = createMockSigningKey();
+
+      const result = await findDeployedContract(providers, { compiledContract, contractAddress, signingKey });
+
+      expect(result.deployTxData.private.signingKey).toBe(signingKey);
+      expect(providers.privateStateProvider.setSigningKey).toHaveBeenCalledTimes(1);
+      expect(providers.privateStateProvider.setSigningKey).toHaveBeenCalledWith(contractAddress, signingKey);
+    });
+
+    it('stores and returns the initial private state exactly as for a current-era deploy', async () => {
+      const privateStateId = createMockPrivateStateId();
+      const initialPrivateState = { test: 'initial-private-state' };
+      vi.mocked(contractStatesOf(providers.privateStateProvider).set).mockResolvedValue(undefined);
+
+      const result = await findDeployedContract(providers, {
+        compiledContract,
+        contractAddress,
+        privateStateId,
+        initialPrivateState
+      });
+
+      expect(result.deployTxData.private.initialPrivateState).toBe(initialPrivateState);
+      expect(contractStatesOf(providers.privateStateProvider).set).toHaveBeenCalledWith(privateStateId, initialPrivateState);
+    });
+
+    it('still refuses artifacts whose verifier key the current state does not carry', async () => {
+      vi.mocked(contractState.operation).mockReturnValue(new ContractOperation());
+
+      const rejection = await findDeployedContract(providers, { compiledContract, contractAddress }).then(
+        () => undefined,
+        (error: unknown) => error
+      );
+
+      assert(rejection instanceof ContractTypeError);
+      expect(rejection.keylessCircuitIds).toEqual(['testCircuit']);
+      expect(providers.privateStateProvider.setSigningKey).not.toHaveBeenCalled();
+      expect(contractStatesOf(providers.privateStateProvider).set).not.toHaveBeenCalled();
+    });
+
+    it('refuses a current contract state written by the v8 ledger before reading verifier keys', async () => {
+      vi.mocked(providers.publicDataProvider.queryContractState).mockResolvedValue(contractStateAndParametersReadStub('v8'));
+
+      const rejection = await findDeployedContract(providers, { compiledContract, contractAddress }).then(
+        () => undefined,
+        (error: unknown) => error
+      );
+
+      expect(rejection).toBeInstanceOf(EraMismatchError);
+      expect(rejection).toMatchObject({ reason: 'ledger8-contract-state-unsupported', code: 'MIDNIGHT_JS_C_ERA_MISMATCH' });
+      expect((rejection as EraMismatchError).message).toContain(contractAddress);
+      expect((rejection as EraMismatchError).contractAddress).toBe(contractAddress);
+      expect((rejection as EraMismatchError).message).toContain('findDeployedContract');
+      expect(providers.zkConfigProvider.getVerifierKeys).not.toHaveBeenCalled();
+    });
+
+    it('still refuses an address with no current contract state', async () => {
+      vi.mocked(providers.publicDataProvider.queryContractState).mockResolvedValue(null);
+
+      const rejection = await findDeployedContract(providers, { compiledContract, contractAddress }).then(
+        () => undefined,
+        (error: unknown) => error
+      );
+
+      expect(rejection).toBeInstanceOf(ContractNotFoundError);
+      expect(rejection).toMatchObject({
+        code: CONTRACTS_ERROR_CODES.CONTRACT_NOT_FOUND,
+        category: 'USAGE',
+        message: `No contract deployed at contract address '${contractAddress}'`
+      });
+      expect(providers.zkConfigProvider.getVerifierKeys).not.toHaveBeenCalled();
+    });
+  });
+
+  it('should find deployed contract without private state', async () => {
+    vi.mocked(providers.privateStateProvider.getSigningKey).mockResolvedValue(null);
+    vi.mocked(providers.privateStateProvider.setSigningKey).mockResolvedValue(undefined);
+
+    const options = {
+      compiledContract,
+      contractAddress
+    };
+
+    const result = await findDeployedContract(providers, options);
+
+    expectBasicResult(result);
+    expectCommonProviderCalls();
+  });
+
+  it('should find deployed contract with provided signing key', async () => {
+    const signingKey = createMockSigningKey();
+    vi.mocked(providers.privateStateProvider.setSigningKey).mockResolvedValue(undefined);
+
+    const options = {
+      compiledContract,
+      contractAddress,
+      signingKey
+    };
+
+    const result = await findDeployedContract(providers, options);
+
+    expectBasicResult(result);
+    expect(result.deployTxData.private.signingKey).toBe(signingKey);
+    expect(providers.privateStateProvider.setSigningKey).toHaveBeenCalledWith(contractAddress, signingKey);
+  });
+
+  it('should find deployed contract with existing private state', async () => {
+    const privateStateId = createMockPrivateStateId();
+    const existingPrivateState = { test: 'existing-private-state' };
+
+    vi.mocked(providers.privateStateProvider.getSigningKey).mockResolvedValue(null);
+    vi.mocked(providers.privateStateProvider.setSigningKey).mockResolvedValue(undefined);
+    vi.mocked(contractStatesOf(providers.privateStateProvider).get).mockResolvedValue(existingPrivateState);
+
+    const options = {
+      compiledContract,
+      contractAddress,
+      privateStateId
+    };
+
+    const result = await findDeployedContract(providers, options);
+
+    expectBasicResult(result);
+    expect(result.deployTxData.private.initialPrivateState).toBe(existingPrivateState);
+    expect(contractStatesOf(providers.privateStateProvider).get).toHaveBeenCalledWith(privateStateId);
+  });
+
+  it('reports the stored private state of the found contract, not of another contract with the same id', async () => {
+    const privateStateId = createMockPrivateStateId();
+    const existingPrivateState = { test: 'existing-private-state' };
+    vi.mocked(providers.privateStateProvider.getSigningKey).mockResolvedValue(null);
+    const stored = separateContractStates(providers.privateStateProvider);
+    stored.set(`${createMockContractAddress()}:${privateStateId}`, 'other-state');
+    stored.set(`${contractAddress}:${privateStateId}`, existingPrivateState);
+
+    const options = { compiledContract, contractAddress, privateStateId };
+    const result = await findDeployedContract(providers, options);
+
+    expect(result.deployTxData.private.initialPrivateState).toBe(existingPrivateState);
+  });
+
+  it('refuses a private state id under which nothing is stored as PrivateStateNotFoundError', async () => {
+    const privateStateId = createMockPrivateStateId();
+    vi.mocked(providers.privateStateProvider.getSigningKey).mockResolvedValue(null);
+    vi.mocked(contractStatesOf(providers.privateStateProvider).get).mockResolvedValue(null);
+
+    const rejection = await findDeployedContract(providers, { compiledContract, contractAddress, privateStateId }).then(
+      () => undefined,
+      (error: unknown) => error
+    );
+
+    expect(rejection).toBeInstanceOf(PrivateStateNotFoundError);
+    expect(rejection).toMatchObject({
+      code: CONTRACTS_ERROR_CODES.PRIVATE_STATE_NOT_FOUND,
+      category: 'USAGE',
+      message: `No private state found at private state ID '${privateStateId}'`
+    });
+  });
+
+  it('refuses a private state id given as undefined as InvalidArgumentError', async () => {
+    const options = { compiledContract, contractAddress, privateStateId: undefined };
+
+    const rejection = await findDeployedContract(providers, options).then(
+      () => undefined,
+      (error: unknown) => error
+    );
+
+    expect(rejection).toBeInstanceOf(InvalidArgumentError);
+    expect(rejection).toMatchObject({
+      message:
+        "'privateStateId' was given as undefined. Name a private state id, or omit the property entirely " +
+        'for a contract that carries no private state.'
+    });
+    expect(contractStatesOf(providers.privateStateProvider).get).not.toHaveBeenCalled();
+  });
+
+  it('should find deployed contract and store new private state', async () => {
+    const privateStateId = createMockPrivateStateId();
+    const initialPrivateState = { test: 'initial-private-state' };
+
+    vi.mocked(providers.privateStateProvider.getSigningKey).mockResolvedValue(null);
+    vi.mocked(providers.privateStateProvider.setSigningKey).mockResolvedValue(undefined);
+    vi.mocked(contractStatesOf(providers.privateStateProvider).set).mockResolvedValue(undefined);
+
+    const options = {
+      compiledContract,
+      contractAddress,
+      privateStateId,
+      initialPrivateState
+    };
+
+    const result = await findDeployedContract(providers, options);
+
+    expectBasicResult(result);
+    expect(result.deployTxData.private.initialPrivateState).toBe(initialPrivateState);
+    expect(contractStatesOf(providers.privateStateProvider).set).toHaveBeenCalledWith(privateStateId, initialPrivateState);
+  });
+
+  it('writes the initial private state through the view of the found contract', async () => {
+    const stored = separateContractStates(providers.privateStateProvider);
+    const otherContract = createMockContractAddress();
+    const privateStateId = createMockPrivateStateId();
+    const initialPrivateState = { test: 'initial-private-state' };
+    vi.mocked(providers.privateStateProvider.getSigningKey).mockResolvedValue(null);
+    const readVerifierKeys = providers.zkConfigProvider.getVerifierKeys.bind(providers.zkConfigProvider);
+    vi.mocked(providers.zkConfigProvider.getVerifierKeys).mockImplementationOnce(async (circuitIds) => {
+      await providers.privateStateProvider.forContract(otherContract).set(privateStateId, 'other-state');
+      return readVerifierKeys(circuitIds);
+    });
+
+    const options = { compiledContract, contractAddress, privateStateId, initialPrivateState };
+    await findDeployedContract(providers, options);
+
+    expect(stored).toEqual(
+      new Map<string, unknown>([
+        [`${otherContract}:${privateStateId}`, 'other-state'],
+        [`${contractAddress}:${privateStateId}`, initialPrivateState]
+      ])
+    );
+  });
+
+  it('should find deployed contract with existing signing key', async () => {
+    const existingSigningKey = createMockSigningKey();
+    vi.mocked(providers.privateStateProvider.getSigningKey).mockResolvedValue(existingSigningKey);
+
+    const options = {
+      compiledContract,
+      contractAddress
+    };
+
+    const result = await findDeployedContract(providers, options);
+
+    expectBasicResult(result);
+    expect(result.deployTxData.private.signingKey).toBe(existingSigningKey);
+    expect(providers.privateStateProvider.getSigningKey).toHaveBeenCalledWith(contractAddress);
+    expect(providers.privateStateProvider.setSigningKey).not.toHaveBeenCalled();
+  });
+
+  it('should throw error when contract is not found', async () => {
+    vi.mocked(providers.publicDataProvider.watchForDeployTxData).mockResolvedValue(finalizedTxData);
+    vi.mocked(providers.publicDataProvider.queryDeployContractState).mockResolvedValue(null);
+
+    const options = {
+      compiledContract,
+      contractAddress
+    };
+
+    const rejection = await findDeployedContract(providers, options).then(
+      () => undefined,
+      (error: unknown) => error
+    );
+
+    expect(rejection).toBeInstanceOf(ContractNotFoundError);
+    expect(rejection).toMatchObject({
+      code: CONTRACTS_ERROR_CODES.CONTRACT_NOT_FOUND,
+      category: 'USAGE',
+      message: `No contract deployed at contract address '${contractAddress}'`
+    });
+    expect(providers.publicDataProvider.watchForDeployTxData).toHaveBeenCalledWith(contractAddress);
+    expect(providers.publicDataProvider.queryDeployContractState).toHaveBeenCalledWith(contractAddress);
+    expect(providers.publicDataProvider.queryContractState).not.toHaveBeenCalled();
+    expect(providers.zkConfigProvider.getVerifierKeys).not.toHaveBeenCalled();
+  });
+
+  it('should throw when the deployed state registers no operation for a circuit', async () => {
+    vi.mocked(contractState.operation).mockReturnValue(undefined);
+
+    await expect(findDeployedContract(providers, { compiledContract, contractAddress })).rejects.toThrow(
+      ContractTypeError
+    );
+
+    expect(providers.privateStateProvider.setSigningKey).not.toHaveBeenCalled();
+    expect(contractStatesOf(providers.privateStateProvider).set).not.toHaveBeenCalled();
+  });
+
+  // A default-constructed operation is exactly the keyless shape: registered on the state, but
+  // carrying no verifier key.
+  it('should throw when the deployed operation carries no verifier key', async () => {
+    vi.mocked(contractState.operation).mockReturnValue(new ContractOperation());
+
+    let thrown: unknown;
+    try {
+      await findDeployedContract(providers, { compiledContract, contractAddress });
+    } catch (error) {
+      thrown = error;
+    }
+
+    assert(thrown instanceof ContractTypeError);
+    expect(thrown.keylessCircuitIds).toEqual(['testCircuit']);
+    expect(thrown.contractAddress).toBe(contractAddress);
+    expect(providers.privateStateProvider.setSigningKey).not.toHaveBeenCalled();
+    expect(contractStatesOf(providers.privateStateProvider).set).not.toHaveBeenCalled();
+  });
+});

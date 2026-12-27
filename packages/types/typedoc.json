@@ -1,0 +1,6 @@
+{
+  "extends": ["../../typedoc.base.json"],
+  "readme": "none",
+  "entryPoints": ["src/index.ts"],
+  "projectDocuments": ["docs/*.md"]
+}

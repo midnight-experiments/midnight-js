@@ -1,0 +1,728 @@
+# Midnight.js
+
+> TypeScript framework for building privacy-preserving dApps on the Midnight blockchain
+
+Midnight.js provides comprehensive tools for deploying and interacting with smart contracts, managing private state with encryption, generating zero-knowledge proofs, and submitting transactions to the Midnight network.
+
+## Quick Facts
+
+- **License:** Apache 2.0
+- **Language:** TypeScript
+- **Runtime:** Node.js >=22, Browser
+- **Build System:** Turbo monorepo, Yarn workspaces
+- **Testing:** Vitest
+
+## Architecture
+
+Midnight.js uses a **modular provider pattern** where each capability is pluggable:
+
+```
+MidnightProviders
+├── privateStateProvider   - Local encrypted state storage
+├── publicDataProvider     - Blockchain data queries (GraphQL)
+├── zkConfigProvider       - ZK artifact retrieval
+├── proofProvider          - ZK proof generation
+├── walletProvider         - Transaction balancing & signing
+├── midnightProvider       - Transaction submission
+├── config                 - Network id and transaction TTL (required)
+└── loggerProvider         - Optional diagnostics
+```
+
+## Packages
+
+### Core (packages/*)
+
+| Package | Purpose |
+|---------|---------|
+| `@midnight-ntwrk/midnight-js` | Barrel package for Midnight.js core framework |
+| `@midnight-ntwrk/midnight-js-types` | Shared types, interfaces, provider contracts |
+| `@midnight-ntwrk/midnight-js-contracts` | Contract deployment, interaction, transaction submission |
+| `@midnight-ntwrk/midnight-js-dapp-connector-proof-provider` | Proof, wallet and midnight providers delegating to a DApp Connector wallet, and the network endpoints the wallet uses |
+| `@midnight-ntwrk/midnight-js-indexer-public-data-provider` | GraphQL-based blockchain data provider |
+| `@midnight-ntwrk/midnight-js-level-private-state-provider` | Encrypted LevelDB storage for private state |
+| `@midnight-ntwrk/midnight-js-http-client-proof-provider` | HTTP client for proof server |
+| `@midnight-ntwrk/midnight-js-fetch-zk-config-provider` | Browser-based ZK artifact provider |
+| `@midnight-ntwrk/midnight-js-node-zk-config-provider` | Node.js filesystem ZK artifact provider |
+| `@midnight-ntwrk/midnight-js-logger-provider` | Pino logger wrapper |
+| `@midnight-ntwrk/midnight-js-utils` | Shared utilities (hex, bech32m, assertions, error-code registry) |
+| `@midnight-ntwrk/midnight-js-compact` | Compact compiler manager |
+
+### Testing (testkit-js/*)
+
+| Package | Purpose |
+|---------|---------|
+| `@midnight-ntwrk/testkit-js` | Testing infrastructure, Docker environments, wallet management |
+| `@midnight-ntwrk/testkit-js-e2e` | E2E test suite and guidelines |
+
+## Key Concepts
+
+### Contract Types
+- **Circuit**: Smart contract function that executes locally and generates proofs
+- **Witness**: Private computation on end-user's device
+- **Private State**: User-local state (not on-chain), updated by circuits
+- **Ledger/Public State**: On-chain contract state
+
+### ZK Artifacts
+- **ProverKey**: Binary for creating proofs
+- **VerifierKey**: Binary for on-chain verification
+- **ZKIR**: Zero-Knowledge Intermediate Representation
+
+### Transaction Status
+- `SucceedEntirely` - All segments succeeded
+- `FailFallible` - Guaranteed portion succeeded, fallible failed
+- `FailEntirely` - Transaction invalid
+
+### Ledger Eras and the Fork Window
+- **Ledger era**: which ledger runtime produced a payload — `'v8'` (retained, pre-fork) or `'v9'` (current). `LedgerEra` is the union; `LEDGER_ERAS` is the tuple. compact-js names the same era by number: `Ledger.Era['ledger']` is `8` for `'v8'` and `9` for `'v9'`.
+- **`versionOfRecord(record)`**: the era a record was produced in, from its own `protocolVersion` (read path).
+- **`latestNetworkLedgerVersion(source)`**: the era of the network's latest block, read fresh on every call — never cached, never latched (ADR 0007). This is the construct path.
+- **Transaction handles**: the `proveTx` / `balanceTx` / `submitTx` methods carry `UnprovenTx` / `UnboundTx` / `FinalizedTx` — `LedgerTransaction<Stage>` from `@midnight-ntwrk/midnight-js-types`. The handle holds the transaction's bytes and carries its era (`handle.era`, `'v8'` or `'v9'`); the stage is in the type. Make one with `LedgerTransaction.fromBytes(era, stage, bytes)`, which checks the header that era's ledger writes for that stage, or with `LedgerTransaction.seal(era, stage, tx)` (= `fromBytes(era, stage, tx.serialize())`, an object of any ledger copy). Decode it with your own ledger copy: `handle.deserialize({ v9: Transaction })`, with `Transaction` from `@midnightntwrk/ledger-v9` (or `{ v8: Transaction }` from `@midnightntwrk/ledger-v8`); it decodes at the handle's own stage and returns your type. A refused value is an `InvalidTransactionHandleError`; a missing decoder is `TransactionDecoderMissingError`, a body that does not decode is `TransactionDecodeFailedError`.
+- **One era rule for every value**: the era (`'v8' | 'v9'`) of a value is the ledger era that WROTE it, and every value names it `era` — on a transaction record (`FinalizedTxRead`), on a handle (`LedgerTransaction`) and on a state (`SerializedContractState`, `SerializedLedgerParameters`, `SerializedZswapChainState`); `protocolVersion` dates the block. On-chain state is bytes in both eras (ADR 0020): `watchForContractState`, `contractStateObservable` and `queryDeployContractState` return `ContractStateRead` (`{ protocolVersion, contractState }`); `queryContractState` returns `ContractStateAndParametersRead` (adds the required `ledgerParameters`); `queryZSwapAndContractState`, `getPublicStates`, `getStates` and `Ledger9TransactionContext.getCurrentStates()` return `PublicStatesRead` (adds `zswapChainState`). Each state is one class per kind from types — `SerializedContractState`, `SerializedLedgerParameters` or `SerializedZswapChainState`: `era` is the ledger that wrote the bytes, `serialize()` gives the bytes, `deserialize({ v9: ContractState })` decodes with the decoder YOU pass — use the `ContractState` of the `compact-runtime` your contract was compiled against, or its `ledger()` refuses the result (`expected instance of ChargedState`). A missing decoder throws `SerializedStateDecoderMissingError`; a decoder that throws is reported as `SerializedStateDecodeFailedError` (INTEGRITY), unless its error is already a `MidnightJsError`, which is rethrown unchanged; decoders with none for any era the state can be do not compile. Only the class's own `fromBytes(era, bytes)` makes one (e.g. `SerializedContractState.fromBytes(era, bytes)`); `isSerializedContractState(value)` and its siblings check one. The contracts API uses the same classes for every full ledger state, in both eras (except `Ledger9ContractConstructorResult.nextContractState`, still a decoded `ContractState`): the `FromInitialStates` builders take `read.contractState`, `read.zswapChainState` and `read.ledgerParameters` as they are; `deployTxData.public.initialContractState` on deploy and found handles is a `SerializedContractState` (decode it with your own runtime); `verifyContractState(verifierKeys, read.contractState)` is async; `ContractTypeError.contractState` is a `SerializedContractState` and the message does not show it. The contracts `submitTx` takes `{ unprovenTx }`, an `UnprovenTx` handle, and accepts only a transaction of the network head's era.
+- **Era-tagged records**: `watchForTxData` / `watchForDeployTxData` return `FinalizedTxRead`. In both variants `tx` is a `FinalizedTx` of the record's era (`record.tx.era === record.era`); narrow on `record.era` and read it with `record.tx.deserialize({ v9: Transaction })`. The record is not decoded, so reading a v8 record does not load the v8 runtime. To treat the eras differently, narrow with a `switch` on `era` closed by `assertNever(record, '<call site>')`. The context argument is required; the message never renders the value. Reaching it raises `MIDNIGHT_JS_U_UNHANDLED_UNION_MEMBER`.
+- **Keep-state**: calling a contract deployed before the fork, after the fork, through the same unchanged call site.
+- **Contract maintenance**: `submitInsertVerifierKeyTx`, `submitRemoveVerifierKeyTx`, `submitReplaceAuthorityTx` (and `circuitMaintenanceTx` / `contractMaintenanceTx` on both handles) take either era's artifact and resolve `{ era, public }`; `FinalizedMaintenanceTxData` is the union. A ledger 8 artifact maintains only before the fork; after the fork it is refused with `EraMismatchError` (reason `'ledger8-maintenance-on-ledger9-network'`) — recompile and use the same function with the ledger 9 artifact.
+- **Era-picking type names** (#1536): `FoundContract<C>`, `DeployedContract<C>`, `FinalizedCallTxData<C, PCK>`, `CallTxOptions<C, PCK>`, `ContractProviders<C, PCK>` and the rest of the family pick the ledger 8 or ledger 9 variant from the contract type. The entry points return the era-named type (`Ledger9FoundContract<C>`, `Ledger8FoundContract<C>`). In generic code (`<C extends Contract.Any>`) write the `Ledger9*` name. A flat name without a contract is the union of every era (`FinalizedMaintenanceTxData`, `AnyContract`); a call of any contract in either era is `AnyFinalizedCallTxData` / `AnySubmittedCallTx`. Narrow the results and handles with `isLedger8Result`; `AnyContract` is a constraint for `C`. A ledger 9 type without a contract has only its `Ledger9*` name: `Ledger9FinalizedTxData`, `Ledger9CallResultPublic`. A failed transaction is a `TxFailedError` in both eras; its `operation` says which.
+- **Low-level functions** (#1524): `createUnprovenCallTx`, `createUnprovenCallTxFromInitialStates`, `createUnprovenDeployTx`, `createUnprovenDeployTxFromVerifierKeys` and `submitDeployTx` route on the contract's era to `createLedger9…` / `submitLedger9DeployTx` or `createLedger8…` / `submitLedger8DeployTx`. A builder stores nothing; pass `result.private.unprovenTx` to `submitTx` and store the private state yourself. A ledger 8 call built after the fork is a ledger 9 transaction; a ledger 8 deploy works only before the fork. `createLedger8UnprovenCallTxFromInitialStates` takes `head`, and `initialContractState` / `ledgerParameters` as the serialized states a read returns.
+- **Circuit call interface**: `createCircuitCallTxInterface(providers, compiledContract, contractAddress, privateStateId)` takes either era's artifact and builds that era's `callTx` interface; a ledger 8 call resolves `Ledger8FinalizedCallTxData`, a ledger 9 call `Ledger9FinalizedCallTxData`. An object of neither shape, including a ledger 9 contract not wrapped in `CompiledContract`, throws `EraMismatchError`.
+- Migration: [docs/releases/v5.0.0/migration-guide.md](docs/releases/v5.0.0/migration-guide.md). Error codes: [TROUBLESHOOTING.md](TROUBLESHOOTING.md#midnightjs-error-codes).
+
+### Private State Security
+- Encryption: AES-256-GCM
+- Key derivation: PBKDF2-SHA256 (V2: 600,000 iterations; V1: 100,000 for legacy data)
+- Account-scoped isolation per `accountId` (the wallet's coin public key)
+
+## Transaction Flow
+
+```
+1. Create unproven transaction (local circuit execution)
+2. Generate proofs via ProofProvider
+3. Balance transaction via WalletProvider
+4. Submit via MidnightProvider
+5. Wait for finalization via PublicDataProvider
+```
+
+Transactions cross steps 2-4 as handles: `UnprovenTx` into `proveTx`, `UnboundTx`
+into `balanceTx`, `FinalizedTx` into `submitTx`. Each handle carries its era, and
+each provider answers in the same era. Read the ledger object with your own
+ledger copy: `handle.deserialize({ v9: Transaction })`. Step 4 returns a bare
+`TransactionId`, which is era-independent.
+
+Step 5 reports an era-tagged *record* (`FinalizedTxRead`). Its `tx`
+is a `FinalizedTx` of the record's era; narrow on `record.era` and read it with
+`record.tx.deserialize({ v9: Transaction })`.
+
+Layer rule: `@midnight-ntwrk/midnight-js-protocol` speaks raw ledger objects; every
+package from `types` up speaks only handles in its public API.
+
+Import ledger 9 objects through the era-named subpaths: `/v9`, `/v9/compact-runtime`,
+`/v9/compact-js`, `/v9/compact-js/effect`, `/v9/compact-js/effect/Contract` and
+`/v9/onchain-runtime` of `@midnight-ntwrk/midnight-js-protocol`. The unnamed 4.x
+subpaths (`/ledger`, `/compact-runtime`, ...) and the root `ledger`,
+`compactRuntime`, `compactJs` and `onchainRuntime` namespaces are removed.
+
+```typescript
+import { CostModel } from '@midnight-ntwrk/midnight-js-protocol/v9';
+```
+
+## Main APIs
+
+### Contract Deployment
+
+```typescript
+import { deployContract, findDeployedContract } from '@midnight-ntwrk/midnight-js-contracts';
+
+// Deploy new contract
+const deployed = await deployContract(providers, {
+  compiledContract,
+  privateStateId: 'my-state',
+  initialPrivateState: { counter: 0n }
+});
+
+// Find existing contract
+const existing = await findDeployedContract(providers, {
+  compiledContract,
+  contractAddress,
+  privateStateId: 'my-state'
+});
+
+// Call circuit
+const result = await deployed.callTx.increment();
+
+// Maintain the contract: same functions in both eras, result nested as { era, public }
+const removed = await deployed.circuitMaintenanceTx.increment.removeVerifierKey();
+removed.public.status; // the record; removed.era names the pipeline
+```
+
+### State Queries
+
+```typescript
+import {
+  getPublicStates,
+  getStates,
+  getUnshieldedBalances
+} from '@midnight-ntwrk/midnight-js-contracts';
+
+// Query states
+const states = await getStates(
+  providers.publicDataProvider,
+  providers.privateStateProvider,
+  contractAddress,
+  privateStateId
+);
+const publicStates = await getPublicStates(providers.publicDataProvider, contractAddress);
+const balances = await getUnshieldedBalances(providers.publicDataProvider, contractAddress);
+
+// `getStates` and `getPublicStates` return the states as bytes:
+// { protocolVersion, contractState, zswapChainState, ledgerParameters }, each a serialized state
+// (SerializedContractState, SerializedZswapChainState, SerializedLedgerParameters).
+// Decode with YOUR contract's runtime (import { ContractState } from '@midnight-ntwrk/compact-runtime'):
+const counter = ledger(publicStates.contractState.deserialize({ v9: ContractState }).data);
+
+// Read the current state; resolves to a ContractStateAndParametersRead or null
+const read = await providers.publicDataProvider.queryContractState(address);
+// read.contractState.era — the ledger that wrote the bytes ('v8' | 'v9')
+// read.protocolVersion   — the block that dates the read (can be newer)
+// read.ledgerParameters  — the ledger parameters of that block
+
+// Watch for changes (polling); resolves to a ContractStateRead
+providers.publicDataProvider.watchForContractState(address);
+
+// Subscribe (real-time)
+providers.publicDataProvider.contractStateObservable(address, config);
+// emits { value: ContractStateRead, blockHeight, blockHash }; a pre-fork
+// record arrives with contractState.era 'v8' and the stream keeps going
+```
+
+### Contract Events `@beta`
+
+MIP-0002 public contract log events, sourced from the indexer. `ContractEvent`
+is a discriminated union keyed on `eventType` (11 variants:
+`ShieldedSpend|ShieldedReceive|ShieldedMint|ShieldedBurn|UnshieldedSpend|UnshieldedReceive|UnshieldedMint|UnshieldedBurn|Paused|Unpaused|Misc`).
+
+```typescript
+import { getAllContractEvents } from '@midnight-ntwrk/midnight-js-indexer-public-data-provider';
+
+// Finite, paginated read (ascending id order).
+const events = await providers.publicDataProvider.queryContractEvents(
+  { contractAddress, types: ['ShieldedSpend'] },
+  { limit, offset }
+);
+
+// Replay-from-cursor + live subscription. `{ fromId }` is INCLUSIVE — resume
+// after the last seen event with `{ fromId: lastSeenId + 1 }`. `toBlock`
+// completes the stream; delivery is at-least-once (dedup by `id`).
+const sub = providers.publicDataProvider
+  .contractEventsObservable({ contractAddress }, { startAt: { fromId } })
+  .subscribe((event) => { /* event.eventType narrows the payload */ });
+
+// Read all history safely (recommended over manual offset loops).
+for await (const event of getAllContractEvents(providers.publicDataProvider, { contractAddress })) {
+  index(event);
+}
+```
+
+Notes: `amount` is always a `string` (never `Number()`); `sender`/`recipient`
+are `{ kind: 'user' | 'contract'; value }`; `Misc` carries opaque `name`/`payload`;
+every event carries opaque `raw` bytes. `DEFAULT_CONTRACT_EVENTS_PAGE_SIZE`
+applies when `limit` is omitted. There is no `watchContractEvents` — the
+subscription already unifies replay and live.
+
+### Private State Management
+
+```typescript
+import { levelPrivateStateProvider } from '@midnight-ntwrk/midnight-js-level-private-state-provider';
+
+// accountId: the wallet's coin public key for a new store. Keep an existing store's value:
+// another value opens another, empty store.
+const provider = levelPrivateStateProvider({
+  privateStoragePasswordProvider: () => 'secure-password',
+  accountId: walletProvider.getCoinPublicKey()
+});
+
+// Private states are reached per contract (ContractPrivateStates interface).
+// A view is fixed to one address, so concurrent operations on different contracts never mix.
+const states = provider.forContract(contractAddress);
+await states.set(privateStateId, state);
+const state = await states.get(privateStateId);
+await states.remove(privateStateId);
+await states.clear();       // this contract only
+await provider.clearAll();  // every contract of this account
+
+// Export/Import of one contract's states
+const exported = await states.exportPrivateStates();
+await states.importPrivateStates(exported, { conflictStrategy: 'skip' });
+```
+
+### Proof Generation
+
+```typescript
+import { httpClientProofProvider } from '@midnight-ntwrk/midnight-js-http-client-proof-provider';
+import { LedgerTransaction } from '@midnight-ntwrk/midnight-js-types';
+import { Transaction } from '@midnightntwrk/ledger-v9';
+
+const proofProvider = httpClientProofProvider(
+  'http://localhost:6300',
+  zkConfigProvider
+);
+
+// A transaction reaches a provider method as a handle that carries its era.
+// The proven handle comes back in the same era.
+const unprovenTx = LedgerTransaction.seal('v9', 'Unproven', ledgerUnprovenTx);
+const provenTx = await proofProvider.proveTx(unprovenTx);
+const ledgerProvenTx = provenTx.deserialize({ v9: Transaction });
+```
+
+### Proving a Retained-Era (v8) Transaction
+
+`httpClientProofProvider` and `dappConnectorProofProvider` serve BOTH ledger eras. A v8 transaction
+is a v8 handle, passed the same way as a v9 one, and comes back in the era it was sent in:
+
+```typescript
+const proven = await proofProvider.proveTx(ledger8UnprovenTx);
+// proven.era is 'v8'; read it with proven.deserialize({ v8: Transaction }), Transaction from @midnightntwrk/ledger-v8
+```
+
+To seal a v8 transaction yourself, pass `LedgerTransaction.seal('v8', stage, tx)` an object of any
+ledger 8 copy, or pass its bytes to `LedgerTransaction.fromBytes('v8', stage, bytes)`. Neither needs
+`loadLedger8Protocol()` to have run.
+
+Three things to know before wiring a retained-era flow:
+
+- `createLedger9ProofProvider`, `createLedger9WalletProvider` and `createLedger9MidnightProvider` in
+  `@midnight-ntwrk/midnight-js-types` all refuse a v8 handle with `ProviderEraUnsupportedError`.
+  That is permanent and by design: each lifts a v9-only implementation into the provider
+  interface, so refusing is the adapter reporting what it wraps. Each declares `supportedEras:
+  ['v9']` to say so up front.
+- The proof, wallet and midnight providers each carry a required `supportedEras`, and the framework reads all three BEFORE an
+  operation starts. So a retained-era transaction wired through the wallet and midnight adapters is
+  now refused with `ProviderEraUnsupportedError` (`MIDNIGHT_JS_PR_PROVIDER_ERA_UNSUPPORTED`) naming
+  `balanceTx`, before any proving happens — not, as previously, after a full proving cycle.
+- To run one end to end, serve both eras on all three providers. Use
+  `createProofProviderFromHandlers` / `createWalletProviderFromHandlers` / `createMidnightProviderFromHandlers`,
+  which take one handler per era, keyed `v8` / `v9`, and compute `supportedEras` from the handlers
+  supplied. Each handler receives the handle of its own era. A `proveTx` or `balanceTx` handler
+  answers with a transaction object of any ledger copy, or with its bytes; the factory seals the
+  answer in the request's era at the method's output stage, and decodes the answer once so a corrupt
+  body is refused at once:
+
+  ```typescript
+  const proofProvider = createProofProviderFromHandlers({
+    v8: async (tx) =>
+      proveLedger8Transaction(tx.deserialize({ v8: (await loadLedger8Protocol()).Transaction }), ledger8ProvingProvider),
+    v9: (tx) => tx.deserialize({ v9: Transaction }).prove(provingProvider, CostModel.initialCostModel())
+  });
+  ```
+
+  A handler that hands the transaction to another ledger copy (a wallet SDK, a DApp Connector wallet)
+  passes `tx.serialize()` and can return the bytes it gets back. An answer of another era or stage
+  is refused with `InvalidTransactionHandleError` (reason `header-mismatch`).
+
+  `ledger8ProvingProvider` and `provingProvider` can be the same object when it is a server-backed
+  client — the proof server, the DApp Connector — because such a client frames each request with the ledger era that produced the transaction
+  and resolves key material per request. An IN-PROCESS prover frames nothing: the era it proves for
+  is fixed when it is built, by the key material it was given. From
+  `@midnightntwrk/wallet-sdk-prover-client` 2.0.0-rc.0 that key material is per era, and a node
+  rejects a proof made with the other era's — a refusal that lands at submit, after the proving has
+  been paid for. So such a prover needs one instance per era, and `createProofProviderFromProvingProviders` is
+  where each is paired with the era it serves:
+
+  ```typescript
+  const proofProvider = createProofProviderFromProvingProviders({
+    v8: ledger8Prover.asV8ProvingProvider(),
+    v9: ledger9Prover.asProvingProvider()
+  });
+  ```
+
+  All four factories check the handlers when the provider is built. A handler of the wrong shape —
+  not a function, or for `createProofProviderFromProvingProviders` not an object with callable `check` and `prove` —
+  is refused with `UnusableEraEntryError` (`MIDNIGHT_JS_PR_UNUSABLE_ERA_ENTRY`); an object with no key
+  for a ledger era, or with no era served at all, is refused with `InvalidArgumentError`. An entry set
+  to `undefined` leaves that era unserved. The check is shape only: it cannot
+  tell a prover built for the wrong era.
+
+  Implementing a provider interface directly still works — write `supportedEras` yourself, and
+  decode and seal the handles yourself.
+
+A handler answer of another era or stage is refused by the factories with
+`InvalidTransactionHandleError` (reason `header-mismatch`). An answer with the right header and a
+body that does not decode is refused with `PayloadNotATransactionError` (from
+`@midnight-ntwrk/midnight-js-protocol/errors`, code `PROTOCOL_ERROR_CODES.PAYLOAD_NOT_A_TRANSACTION`),
+as are bytes `deserializeTransactionAtStage` cannot read at the requested era and stage.
+
+The proving function itself is `proveLedger8Transaction`, published from the leaf subpath
+`@midnight-ntwrk/midnight-js-protocol/prove` for anyone implementing a `ProofProvider` that serves
+the retained era. Importing it does not load the v8 WASM: the runtime stays behind the dynamic
+import inside `loadLedger8Protocol`.
+
+### DApp Connector Proof Generation
+
+```typescript
+import { dappConnectorProofProvider } from '@midnight-ntwrk/midnight-js-dapp-connector-proof-provider';
+
+// High-level: transaction proving via DApp Connector wallet
+const proofProvider = await dappConnectorProofProvider(
+  walletConnectedAPI,   // from @midnight-ntwrk/dapp-connector-api
+  zkConfigProvider,
+  costModel
+);
+
+const provenTx = await proofProvider.proveTx(unprovenTx);
+```
+
+```typescript
+import { dappConnectorProvingProvider } from '@midnight-ntwrk/midnight-js-dapp-connector-proof-provider';
+
+// Low-level: circuit proving via DApp Connector wallet
+const provingProvider = await dappConnectorProvingProvider(
+  walletConnectedAPI,
+  zkConfigProvider
+);
+```
+
+### DApp Connector Network
+
+A browser dApp with a DApp Connector wallet takes its network id and endpoints from the wallet, not from
+`networks`: the user picks the network and the services in the wallet, and the dApp needs no API token of its own.
+
+```typescript
+import { dappConnectorNetwork } from '@midnight-ntwrk/midnight-js-dapp-connector-proof-provider';
+
+const network = await dappConnectorNetwork(walletConnectedAPI);
+const publicDataProvider = indexerPublicDataProvider(network.indexer);
+// config: { networkId: network.networkId, ttlSeconds: 3600 }
+```
+
+- The wallet reports one node URI; `nodeURL` and `nodeWsURL` are that URI with the http and ws scheme.
+- `InvalidArgumentError`: the wallet's `networkId` is empty, or one of its URIs is not a URL of the expected
+  scheme with a host. The message names the field, never its value.
+
+### DApp Connector Balancing and Submission
+
+```typescript
+import { dappConnectorWalletProviders } from '@midnight-ntwrk/midnight-js-dapp-connector-proof-provider';
+
+// Both serve ledger 8 and ledger 9.
+const { walletProvider, midnightProvider } = await dappConnectorWalletProviders(walletConnectedAPI);
+```
+
+- A wallet rejection leaves `balanceTx` / `submitTx` unchanged, with the connector's `code`. Through
+  `deployContract` / `callTx` it arrives as `ProviderFailedError`, and the `code` is not kept.
+- The connector takes no TTL: the `ttl` argument of `balanceTx` is not forwarded and the wallet picks the
+  expiry (midnightntwrk/midnight-dapp-connector-api#102).
+- `InvalidArgumentError`: the wallet answer is not hex or not a balanced transaction of the requested ledger,
+  or `submitTx` gets a transaction without an identifier (checked before submitting).
+
+### Barrel Package
+
+```typescript
+// Single import for all core modules
+import { contracts, protocol, types, utils } from '@midnight-ntwrk/midnight-js';
+
+// providers.config carries the network id: { networkId: 'preview', ttlSeconds: 3600 }
+const deployed = await contracts.deployContract(providers, options);
+
+// Or use sub-path imports for tree-shaking
+import { deployContract } from '@midnight-ntwrk/midnight-js/contracts';
+```
+
+### Annotating the Contract APIs
+
+The contract APIs are generic over a compiled contract, and several of their
+options carry a `compiledContract` field. The types needed to write those
+annotations ship from `@midnight-ntwrk/midnight-js/protocol/v9`, so naming them
+does not require installing a second package:
+
+```typescript
+import type { CompiledContract, Contract } from '@midnight-ntwrk/midnight-js/protocol/v9';
+import type { FoundContract, Ledger9CallOptions } from '@midnight-ntwrk/midnight-js/contracts';
+
+type MyCompiled = CompiledContract.CompiledContract<Contract.Any, unknown>;
+type MyHandle = FoundContract<Contract.Any>;
+
+declare const findContract: (compiled: MyCompiled) => Promise<MyHandle>;
+declare const optionsFor: (handle: MyHandle) => Ledger9CallOptions<Contract.Any, string>;
+
+const circuitCalledOn = async (compiled: MyCompiled): Promise<string> =>
+  optionsFor(await findContract(compiled)).circuitId;
+```
+
+`ContractExecutable` is exported alongside them; `Ledger9CallResult.calls` is typed
+with its nested `ContractExecutable.ContractExecutable.ContractCall`.
+`CompiledContract` and `ContractExecutable` are also reachable as values
+through the barrel, as `ledger9Protocol.CompiledContract` and
+`ledger9Protocol.ContractExecutable`. `Contract` is a type, so it is importable only
+in type position -- there is no `ledger9Protocol.Contract` value to read at runtime.
+
+The barrel also publishes the ledger era vocabulary as named exports, so a
+consumer can say which era produced a payload or a record without depending on
+`@midnight-ntwrk/midnight-js-protocol` directly. `versionOfRecord` resolves the
+era of an existing record; `latestNetworkLedgerVersion` resolves the era a transaction
+built now would land in.
+
+```typescript
+import {
+  LEDGER_ERAS,    // the closed, frozen set: ['v8', 'v9']
+  type LedgerEra, // 'v8' | 'v9'
+  latestNetworkLedgerVersion,
+  versionOfRecord
+} from '@midnight-ntwrk/midnight-js';
+
+// Any record carrying a raw protocolVersion, e.g. a transaction or block
+// already read from the indexer.
+const era: LedgerEra = versionOfRecord({ protocolVersion: 1_000_000 }); // 'v8'
+
+// The network's current ledger era, asked of a provider on every call.
+const networkVersion: LedgerEra = await latestNetworkLedgerVersion(providers.publicDataProvider);
+```
+
+Both resolvers refuse rather than guess: they raise `UnknownProtocolVersionError`
+when a `protocolVersion` is malformed (not a non-negative integer) or is
+well-formed but maps to no era this build knows. `versionOfRecord` throws;
+`latestNetworkLedgerVersion` is `async` and rejects, passing a rejection from the
+source itself through unchanged. Handle it by class and rethrow anything else:
+
+```typescript
+import {
+  type ProtocolVersionUnknownReason,
+  UnknownProtocolVersionError,
+  versionOfRecord,
+  type VersionResolutionPath
+} from '@midnight-ntwrk/midnight-js';
+
+// Node major 9 is one this build has no era for, so this takes the failure path.
+try {
+  const era = versionOfRecord({ protocolVersion: 9_000_000 });
+  console.log(`written under ledger ${era}`);
+} catch (error) {
+  // Anything that is not ours is not ours to interpret. Never swallow it.
+  if (!(error instanceof UnknownProtocolVersionError)) {
+    throw error;
+  }
+
+  const path: VersionResolutionPath = error.path;            // 'read' | 'construct'
+  const reason: ProtocolVersionUnknownReason = error.reason; // 'unknown' | 'malformed'
+
+  // 'unknown' means this build predates the network; 'malformed' means the
+  // wrong field was wired into the resolver. Different fixes, so do not
+  // collapse them into one warning.
+  throw new Error(`no era on the ${path} path: ${reason}`, { cause: error });
+}
+```
+
+To discriminate on a stable string instead of a class, every error here also
+carries a `code`: `utils.hasErrorCode(error, PROTOCOL_ERROR_CODES.UNKNOWN_PROTOCOL_VERSION_READ)`.
+
+The retained pre-fork (`v8`) pipeline raises its own errors, whose classes the
+barrel also publishes so a consumer can read their payload without a cast:
+`Ledger8RuntimeMissingError` (`subpath`), `ComposeFailedError` (`version`,
+`stage`, `circuitId`), `ComposeOptionError` (`version`, `option`),
+`StateDecodeFailedError` (`version`) and `UnknownLedgerEraError`
+(`requestedVersion`). `PayloadNotATransactionError` is published alongside them
+for the `proveTx` rejection path.
+
+The retained pre-fork ledger runtime itself is **not** re-exported from the
+barrel and is absent from its static import graph, loaded only on demand when a
+`v8` contract is actually touched. Importing the barrel does pull the `v9`
+ledger and onchain-runtime, because `contracts` needs them.
+
+### Network Setup
+
+The network id is not global state: it travels on the provider set as
+`config.networkId` (see the provider setup example below).
+`@midnight-ntwrk/midnight-js-network-id` is removed in 5.0.0 (#1546). Predefined endpoints for public networks are shipped in
+`@midnight-ntwrk/midnight-js-utils`. `preview` is hosted by Midnight. `preprod`
+and `mainnet` are served by Blockfrost and take a Blockfrost project token for
+that network, which ends up in every URL — remove it before you log a URL. For
+other endpoints, pass your own `MidnightNetwork`. A browser dApp with a DApp
+Connector wallet uses `dappConnectorNetwork` instead (see DApp Connector Network):
+
+```typescript
+import { networks } from '@midnight-ntwrk/midnight-js-utils';
+import { indexerPublicDataProvider } from '@midnight-ntwrk/midnight-js-indexer-public-data-provider';
+
+const net = networks.preview(); // or networks.preprod(projectId), networks.mainnet(projectId)
+const publicDataProvider = indexerPublicDataProvider(net.indexer);
+```
+
+### Error Handling
+
+Every error midnight-js raises itself extends `MidnightJsError` and carries a `code` and a `category`; a failure from a dependency can still pass through uncoded, as the `cause` of a coded error or on its own.
+Handle errors by category first, then by code:
+
+```typescript
+import { errorCategory } from '@midnight-ntwrk/midnight-js-utils';
+
+try {
+  await submitCallTx(providers, options);
+} catch (e) {
+  switch (errorCategory(e)) {
+    case 'TRANSIENT': /* safe to retry the operation; rethrow if you do not */ throw e;
+    case 'UNCERTAIN': /* a submitted transaction may be on chain: check before anything else (see the code's row) */ throw e;
+    case 'REJECTED': /* show the refusal to the user, then rethrow or stop */ throw e;
+    case 'USAGE': case 'ENVIRONMENT': /* fix code or setup; do not retry */ throw e;
+    case 'INTEGRITY': case 'INTERNAL': /* alert or report */ throw e;
+    case undefined: /* not a midnight-js error */ throw e;
+  }
+}
+```
+
+`UNCERTAIN` (`MIDNIGHT_JS_C_FORK_CROSSED_DURING_OPERATION`, `MIDNIGHT_JS_C_SUBMIT_REJECTION_UNDIAGNOSED`, `MIDNIGHT_JS_C_LEDGER8_UNCONFIRMED`) means a submitted transaction may already be on chain. Never retry these blindly: follow the code's row first.
+
+Use `hasErrorCode`, `isMidnightJsError` and `errorCategory` rather than `instanceof`: two installed copies
+of a package make `instanceof` answer `false`.
+
+Some errors say which case they are with a field. `TxFailedError` has `operation`, and the chain's own report is on `record`:
+
+```typescript
+import { TxFailedError, EraMismatchError } from '@midnight-ntwrk/midnight-js-contracts';
+
+try {
+  await deployContract(providers, options);
+} catch (e) {
+  if (e instanceof TxFailedError && e.operation === 'deploy') {
+    // e.record.status and e.record.segmentStatusMap say what the chain recorded.
+    // e.signingKey may be the only copy of the contract's authority: store it, never log the error whole.
+  }
+  if (e instanceof EraMismatchError) {
+    // e.reason says which era mistake it was, for example 'ledger8-deploy-on-ledger9-network'.
+  }
+  throw e;
+}
+```
+
+Where `instanceof` is used above it is a convenience; branch on the code when more than one copy may be installed. All codes: [TROUBLESHOOTING.md](TROUBLESHOOTING.md#midnightjs-error-codes).
+
+## Provider Setup Example
+
+```typescript
+import { levelPrivateStateProvider } from '@midnight-ntwrk/midnight-js-level-private-state-provider';
+import { indexerPublicDataProvider } from '@midnight-ntwrk/midnight-js-indexer-public-data-provider';
+import { httpClientProofProvider } from '@midnight-ntwrk/midnight-js-http-client-proof-provider';
+import { FetchZkConfigProvider } from '@midnight-ntwrk/midnight-js-fetch-zk-config-provider';
+import { createMidnightProviders, networks } from '@midnight-ntwrk/midnight-js-utils';
+
+const net = networks.preview();
+const zkConfigProvider = new FetchZkConfigProvider(zkArtifactsUrl);
+
+// Checks the set and returns it unchanged: a missing provider or a bad config fails here,
+// not at the first operation.
+const providers = createMidnightProviders({
+  privateStateProvider: levelPrivateStateProvider({
+    privateStoragePasswordProvider: () => password,
+    accountId: walletProvider.getCoinPublicKey()
+  }),
+  publicDataProvider: indexerPublicDataProvider(net.indexer),
+  zkConfigProvider,
+  proofProvider: httpClientProofProvider(proofServerUrl, zkConfigProvider),
+  walletProvider,    // from @midnight-ntwrk/wallet-sdk-facade
+  midnightProvider,  // from @midnight-ntwrk/wallet-sdk-facade
+  config: { networkId: net.networkId, ttlSeconds: 3600 } // network and transaction TTL, required
+});
+```
+
+As of 5.0.0 `WalletProvider.balanceTx` takes an `UnboundTx` handle and returns a
+`FinalizedTx` handle, and `MidnightProvider.submitTx` takes a `FinalizedTx`
+handle. An implementation that still takes or returns a bare ledger transaction
+no longer satisfies the interface: any external provider — including the wallet
+facade above — must be on a matching version. If you implement these interfaces
+yourself, wrap a v9-only implementation with `createLedger9WalletProvider` /
+`createLedger9MidnightProvider`, or build one per era with
+`createWalletProviderFromHandlers` / `createMidnightProviderFromHandlers`. The
+factories hand your function the handle of its era, and the wallet factories
+seal the transaction you return, in the request's era. A wallet that runs its
+own copy of the ledger (a wallet SDK, a DApp Connector wallet) gets
+`tx.serialize()`, and your function can return the bytes it answers with:
+`(tx, ttl) => wallet.balanceTransaction(tx.serialize(), ttl)`.
+
+## Testing
+
+```typescript
+import { getTestEnvironment, initializeMidnightProviders } from '@midnight-ntwrk/testkit-js';
+
+const testEnv = getTestEnvironment(logger);
+const config = await testEnv.start();
+
+const wallet = await testEnv.getMidnightWalletProvider();
+const contractConfig = { zkConfigPath: '/path/to/zk', privateStateStoreName: 'test' };
+const providers = initializeMidnightProviders(wallet, config, contractConfig);
+
+// Run tests...
+
+await testEnv.shutdown();
+```
+
+### Environment Variables
+
+| Variable | Values |
+|----------|--------|
+| `MN_TEST_ENVIRONMENT` | `undeployed`, `qanet`, `preview`, `preprod`, `env-var-remote` |
+| `MN_TEST_WALLET_SEED` | Specific seed phrase (optional) |
+| `MN_TEST_NETWORK_ID` | Network identifier |
+| `MN_TEST_INDEXER` | Custom indexer URL |
+| `MN_TEST_NODE` | Custom node URL |
+| `MN_TEST_FAUCET` | Custom faucet URL |
+
+## Project Structure
+
+```
+midnight-js/
+├── packages/                          # Core packages
+│   ├── midnight-js/                   # Barrel package (core framework)
+│   ├── types/                         # Shared types
+│   ├── contracts/                     # Contract utilities
+│   ├── dapp-connector-proof-provider/ # DApp Connector proof provider
+│   ├── indexer-public-data-provider/  # GraphQL provider
+│   ├── level-private-state-provider/  # Encrypted storage
+│   ├── http-client-proof-provider/    # Proof HTTP client
+│   ├── fetch-zk-config-provider/      # Browser ZK provider
+│   ├── node-zk-config-provider/       # Node.js ZK provider
+│   ├── logger-provider/               # Logging
+│   ├── utils/                         # Utilities
+│   └── compact/                       # Compiler tools
+├── testkit-js/                        # Testing infrastructure
+│   ├── testkit-js/
+│   └── testkit-js-e2e/
+├── package.json
+└── turbo.json
+```
+
+## External Dependencies
+
+### Midnight Packages
+- `@midnight-ntwrk/compact-js` - Compact language runtime
+- `@midnightntwrk/ledger-v9` - Ledger types
+- `@midnightntwrk/onchain-runtime-v4` - On-chain VM
+- `@midnight-ntwrk/compact-runtime` - Circuit execution
+- `@midnight-ntwrk/wallet-sdk-facade` - Wallet integration
+
+### Key Libraries
+- Apollo Client - GraphQL
+- graphql-ws - GraphQL subscriptions
+- level - LevelDB storage
+- superjson - Type-preserving serialization
+
+## Security Notes
+
+1. **Private State**: Encrypted at rest (AES-256-GCM), account-scoped isolation
+2. **Password Requirements**: Minimum 16 characters with complexity
+3. **Data Persistence Warning**: No built-in recovery mechanism; backup strategy required for production
+4. **Account Isolation**: `accountId` (the wallet's coin public key) SHA-256 hashed for storage paths
+
+## Glossary
+
+| Term | Definition |
+|------|------------|
+| Witness | Private computation on end-user's device |
+| Private State | Local state updated by witnesses (not on-chain) |
+| Circuit | Smart contract function with proof generation |
+| ZKIR | Zero-Knowledge Intermediate Representation |
+| Prover Key | Binary for creating proofs |
+| Verifier Key | Binary for on-chain verification |
+| Segment | Transaction portion with individual status |
+
+## Links
+
+- Repository: https://github.com/midnightntwrk/midnight-js
+- Fork-window migration guide: docs/releases/v5.0.0/migration-guide.md
+- Error-code reference: TROUBLESHOOTING.md#midnightjs-error-codes
+- License: Apache 2.0
