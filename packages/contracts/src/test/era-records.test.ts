@@ -131,9 +131,33 @@ describe('requireTaggedRecord', () => {
 
     expect(requireTaggedRecord(record, 'watchForTxData')).toBe(record);
   });
+
+  it.each([
+    ['v8', createMockLedger8FinalizedTxData],
+    ['v9', createMockFinalizedTxData]
+  ] as const)('accepts a %s record without tx, from a provider that keeps no transaction bytes', (_era, makeRecord) => {
+    const { tx: _dropped, ...record } = makeRecord();
+
+    expect(requireTaggedRecord(record, 'watchForDeployTxData')).toBe(record);
+  });
+
+  it('refuses a record whose tx is null', () => {
+    // @ts-expect-error a record leaves tx out; null is not a handle
+    const record: FinalizedTxRead = { ...createMockFinalizedTxData(), tx: null };
+
+    expect(thrownBy(() => requireTaggedRecord(record, 'watchForTxData'))).toBeInstanceOf(InvalidTransactionHandleError);
+  });
 });
 
 describe('requireLedger9Record', () => {
+  it('accepts a v9 record without tx, and still refuses a v8 one', () => {
+    const { tx: _v9, ...v9 } = createMockFinalizedTxData();
+    const { tx: _v8, ...v8 } = createMockLedger8FinalizedTxData();
+
+    expect(requireLedger9Record(v9, 'watchForTxData')).toBe(v9);
+    expect(thrownBy(() => requireLedger9Record(v8, 'watchForTxData'))).toBeInstanceOf(EraInvariantViolationError);
+  });
+
   it('accepts a v9 record whose tx is a v9 handle', () => {
     const record = createMockFinalizedTxData();
 

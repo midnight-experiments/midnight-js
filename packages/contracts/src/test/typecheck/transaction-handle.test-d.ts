@@ -58,13 +58,13 @@ describe('every transaction the contracts barrel publishes is a handle', () => {
     expectTypeOf<Ledger8CallResultPrivate<Ledger8Contract, AnyLedger8CircuitId>>().not.toHaveProperty('txBytes');
   });
 
-  it('carries the finalized record as a FinalizedTx of the record era', () => {
+  it('carries the finalized record as a FinalizedTx of the record era, or none', () => {
     expectTypeOf<FinalizedCallTxData<Contract.Any, AnyProvableCircuitId>['public']['tx']>().toEqualTypeOf<
-      LedgerTransaction<'Finalized', 'v9'>
+      LedgerTransaction<'Finalized', 'v9'> | undefined
     >();
-    expectTypeOf<FinalizedDeployTxData<Contract.Any>['public']['tx']>().toExtend<FinalizedTx>();
+    expectTypeOf<FinalizedDeployTxData<Contract.Any>['public']['tx']>().toExtend<FinalizedTx | undefined>();
     expectTypeOf<Ledger8FinalizedCallTxData<Ledger8Contract, AnyLedger8CircuitId>['public']['tx']>().toEqualTypeOf<
-      LedgerTransaction<'Finalized', 'v8'> | LedgerTransaction<'Finalized', 'v9'>
+      LedgerTransaction<'Finalized', 'v8'> | LedgerTransaction<'Finalized', 'v9'> | undefined
     >();
   });
 });

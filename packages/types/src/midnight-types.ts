@@ -307,9 +307,10 @@ export interface Ledger9FinalizedTxData extends FinalizedTxRecord {
    */
   readonly era: 'v9';
   /**
-   * The transaction that was finalized, as a v9 handle.
+   * The transaction that was finalized, as a v9 handle. Absent when the provider keeps no
+   * transaction bytes for this record.
    */
-  readonly tx: LedgerTransaction<'Finalized', 'v9'>;
+  readonly tx?: LedgerTransaction<'Finalized', 'v9'>;
 }
 
 /**

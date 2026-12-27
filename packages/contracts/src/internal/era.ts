@@ -398,6 +398,10 @@ const requireRecordHandle = <R extends FinalizedTxRead>(
   method: ReadMethod,
   circuitId: string | readonly string[] | undefined
 ): R => {
+  // A provider that keeps no transaction bytes leaves `tx` out; only a handle that is present is checked.
+  if (record.tx === undefined) {
+    return record;
+  }
   const tx = LedgerTransaction.require(record.tx, 'Finalized', method);
   if (tx.era !== record.era) {
     throw new EraInvariantViolationError(method, circuitId, record.era, tx.era);

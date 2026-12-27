@@ -978,7 +978,8 @@ const describeTxFailure = (operation: TxFailedOperation, record: FinalizedTxRead
  * Read {@link TxFailedError.operation} for which operation failed, and
  * {@link TxFailedError.record} for what the chain recorded. `record.tx` is a
  * `FinalizedTx` in the era `record.era` names; after narrowing on `era`, read it
- * with your own ledger copy: `record.tx.deserialize({ v9: Transaction })`.
+ * with your own ledger copy: `record.tx?.deserialize({ v9: Transaction })`. A
+ * provider that keeps no transaction bytes leaves `record.tx` out.
  *
  * {@link TxFailedError.signingKey} is NAMED in the message but never rendered
  * into it: after a failed deploy or replacement it may be the only copy of the
