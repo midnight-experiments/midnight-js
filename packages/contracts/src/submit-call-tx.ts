@@ -13,11 +13,10 @@
  * limitations under the License.
  */
 
-import { InvalidArgumentError } from '@midnight-ntwrk/midnight-js-protocol/errors';
-import { ContractExecutable } from '@midnight-ntwrk/midnight-js-protocol/v9/compact-js';
-import type { Contract } from '@midnight-ntwrk/midnight-js-protocol/v9/compact-js/effect/Contract';
-import type { PrivateStateId } from '@midnight-ntwrk/midnight-js-types';
-import { assertIsContractAddress, assertNever, assertValidMidnightConfig } from '@midnight-ntwrk/midnight-js-utils';
+import { InvalidArgumentError } from '@midnightntwrk/midnight-js-protocol/errors';
+import { ContractExecutable } from '@midnightntwrk/midnight-js-protocol/v9/compact-js';
+import type { Contract } from '@midnightntwrk/midnight-js-protocol/v9/compact-js/effect/Contract';
+import { assertIsContractAddress, assertNever, assertValidMidnightConfig } from '@midnightntwrk/midnight-js-utils';
 
 import { type Ledger9CallResult } from './call';
 import { type Ledger9ContractProviders } from './contract-providers';
@@ -25,6 +24,7 @@ import { EraMismatchError, IncompleteCallTxPrivateStateConfig } from './errors';
 import { resolveEraRequest } from './internal/era';
 import { submitLedger8CallTx, submitLedger8CallTxAsync, toLedger8CallEntryOptions } from './internal/ledger8-entry';
 import { joinLedger8Scope, ledger8ScopeOf } from './internal/ledger8-scope';
+import { assertCallPrivateStateIdNamed } from './internal/private-state-pairing';
 import * as Transaction from './internal/transaction';
 import {
   type AnyLedger8CallTxOptions,
@@ -64,15 +64,6 @@ export type Ledger9SubmitCallTxProviders<C extends Contract.Any, PCK extends Con
   | Ledger9ContractProviders<C>
   | Ledger9SubmitTxProviders<C, PCK>;
 
-const assertPrivateStateIdNamed = (privateStateId: PrivateStateId | undefined | null): void => {
-  if (privateStateId === undefined || privateStateId === null) {
-    throw new InvalidArgumentError(
-      "'privateStateId' was given as undefined. Name a private state id, or omit the property entirely " +
-        'for a call that stores no private state.'
-    );
-  }
-};
-
 const ledger8CallFlow = <C extends Contract.Any, PCK extends Contract.ProvableCircuitId<C>>(
   providers: Ledger9SubmitCallTxProviders<C, PCK>,
   options: AnyLedger8CallTxOptions,
@@ -105,7 +96,7 @@ const ledger9CallFlow = async <C extends Contract.Any, PCK extends Contract.Prov
     throw new IncompleteCallTxPrivateStateConfig();
   }
   if (hasPrivateStateId) {
-    assertPrivateStateIdNamed(options.privateStateId);
+    assertCallPrivateStateIdNamed(options.privateStateId);
   }
 
   const callTxFn = async (txCtx: Ledger9TransactionContext<C, PCK>) => {
@@ -128,18 +119,18 @@ const ledger9CallFlow = async <C extends Contract.Any, PCK extends Contract.Prov
 };
 
 /*
- * OVERLOAD ORDER IS LOAD-BEARING: the retained-era overload below is declared FIRST, and the
+ * OVERLOAD ORDER IS LOAD-BEARING: the ledger 8 overload below is declared FIRST, and the
  * overload that was already LAST stays last. Do not append. Pinned by
  * `src/test/typecheck/overloads.test-d.ts`. Every overload carries its own TSDoc, because TypeDoc
  * gives an uncommented signature the comment of the first commented sibling -- which published
  * this overload's caveat on the current-era overloads.
  */
 /**
- * The retained-era overload. Accepts a contract produced by the PREVIOUS Compact toolchain, passed as
+ * The ledger 8 overload. Accepts a contract produced by the PREVIOUS Compact toolchain, passed as
  * the raw contract instance rather than inside a `CompiledContract` container.
  *
  * Which pipeline runs is decided by the NETWORK'S LEDGER VERSION, not by this overload: before the fork the
- * retained-era-native pipeline runs, after it the keep-state one.
+ * ledger 8 pipeline runs, after it the keep-state one.
  *
  * @see {@link KeepStatePipeline} for the era table, and for why a provider needs to serve v8
  *      handles only while the network is still before the fork.
@@ -218,6 +209,7 @@ export async function submitCallTx<C extends Contract<undefined>, PCK extends Co
  * - Transaction is recorded on-chain with non-`SucceedEntirely` status
  * - `TxFailedError` is thrown with transaction data and circuit ID
  * - Private state updates are NOT stored (state remains unchanged)
+ * - The computed private state is on the error as `privateState`
  * - Transaction appears in blockchain history as partial success
  *
  * @param providers The providers used to manage the invocation lifecycle.
@@ -230,6 +222,7 @@ export async function submitCallTx<C extends Contract<undefined>, PCK extends Co
  *
  * @throws {TxFailedError} When transaction fails in either guaranteed or fallible phase.
  *         The error contains the finalized transaction data and circuit ID for debugging.
+ * @throws {TxNotWellFormedError} If the ledger refuses the call's transaction; nothing is proven.
  * @throws {EraMismatchError} When `options.compiledContract` belongs to neither Compact
  *         era, is a raw current-era contract instance passed instead of its `CompiledContract`
  *         container, or its artifacts declare no toolchain this framework can place or the other
@@ -289,7 +282,7 @@ const ledger9CallAsyncFlow = async <C extends Contract.Any, PCK extends Contract
     throw new IncompleteCallTxPrivateStateConfig();
   }
   if (hasPrivateStateId) {
-    assertPrivateStateIdNamed(options.privateStateId);
+    assertCallPrivateStateIdNamed(options.privateStateId);
   }
 
   const unprovenCallTxData = await createLedger9UnprovenCallTx(providers, options);
@@ -308,18 +301,18 @@ const ledger9CallAsyncFlow = async <C extends Contract.Any, PCK extends Contract
 };
 
 /*
- * OVERLOAD ORDER IS LOAD-BEARING: the retained-era overload below is declared FIRST, and the
+ * OVERLOAD ORDER IS LOAD-BEARING: the ledger 8 overload below is declared FIRST, and the
  * overload that was already LAST stays last. Do not append. Pinned by
  * `src/test/typecheck/overloads.test-d.ts`. Every overload carries its own TSDoc, because TypeDoc
  * gives an uncommented signature the comment of the first commented sibling -- which published
  * this overload's caveat on the current-era overloads.
  */
 /**
- * The retained-era overload. Accepts a contract produced by the PREVIOUS Compact toolchain, passed as
+ * The ledger 8 overload. Accepts a contract produced by the PREVIOUS Compact toolchain, passed as
  * the raw contract instance rather than inside a `CompiledContract` container.
  *
  * Which pipeline runs is decided by the NETWORK'S LEDGER VERSION, not by this overload: before the fork the
- * retained-era-native pipeline runs, after it the keep-state one.
+ * ledger 8 pipeline runs, after it the keep-state one.
  *
  * @see {@link KeepStatePipeline} for the era table, and for why a provider needs to serve v8
  *      handles only while the network is still before the fork.

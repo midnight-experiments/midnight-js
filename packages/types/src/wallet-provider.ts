@@ -13,8 +13,8 @@
  * limitations under the License.
  */
 
-import type { CoinPublicKey, EncPublicKey } from '@midnight-ntwrk/midnight-js-protocol/v9';
-import { LEDGER_ERAS, type LedgerEra } from '@midnight-ntwrk/midnight-js-protocol/version';
+import type { CoinPublicKey, EncPublicKey } from '@midnightntwrk/midnight-js-protocol/v9';
+import { LEDGER_ERAS, type LedgerEra } from '@midnightntwrk/midnight-js-protocol/version';
 
 import { dispatch, type Route, sealAnswer, type TransactionAnswers } from './internal/dispatch';
 import { assertFunction, readEraEntries } from './internal/read-era-entries';
@@ -142,12 +142,8 @@ export interface Ledger9WalletProvider {
  *
  * @example
  * ```typescript
- * // The wallet runs its own copy of the ledger, so the transaction crosses as bytes.
- * const walletProvider = createLedger9WalletProvider({
- *   balanceTx: (tx, ttl) => wallet.balanceTransaction(tx.serialize(), ttl),
- *   getCoinPublicKey: () => wallet.coinPublicKey,
- *   getEncryptionPublicKey: () => wallet.encryptionPublicKey
- * });
+ * // A wallet with its own ledger copy takes `tx.serialize()` and may answer with bytes.
+ * const walletProvider = createLedger9WalletProvider(myWallet);
  * ```
  */
 export const createLedger9WalletProvider = (impl: Ledger9WalletProvider): WalletProvider =>

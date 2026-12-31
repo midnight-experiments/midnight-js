@@ -13,12 +13,12 @@
  * limitations under the License.
  */
 
-import { InvalidArgumentError } from '@midnight-ntwrk/midnight-js-protocol/errors';
-import type { ContractAddress } from '@midnight-ntwrk/midnight-js-protocol/v9';
-import type { CompiledContract } from '@midnight-ntwrk/midnight-js-protocol/v9/compact-js';
-import type { Contract } from '@midnight-ntwrk/midnight-js-protocol/v9/compact-js/effect/Contract';
-import { SucceedEntirely } from '@midnight-ntwrk/midnight-js-types';
-import { assertIsContractAddress, assertNever, assertValidMidnightConfig } from '@midnight-ntwrk/midnight-js-utils';
+import { InvalidArgumentError } from '@midnightntwrk/midnight-js-protocol/errors';
+import type { ContractAddress } from '@midnightntwrk/midnight-js-protocol/v9';
+import type { CompiledContract } from '@midnightntwrk/midnight-js-protocol/v9/compact-js';
+import type { Contract } from '@midnightntwrk/midnight-js-protocol/v9/compact-js/effect/Contract';
+import { SucceedEntirely } from '@midnightntwrk/midnight-js-types';
+import { assertIsContractAddress, assertNever, assertValidMidnightConfig } from '@midnightntwrk/midnight-js-utils';
 
 import { type Ledger9ContractProviders } from '../contract-providers';
 import { BlankVerifierKeySlotError } from '../errors';
@@ -105,7 +105,7 @@ const ledger9RemoveVerifierKeyFlow = async <C extends Contract.Any>(
  * **Fallible Phase Failure:**
  * - Transaction is recorded on-chain with non-`SucceedEntirely` status
  * - `TxFailedError` is thrown with transaction data
- * - Verifier key may be partially removed but contract state is inconsistent
+ * - Verifier key is NOT removed: maintenance runs in the fallible phase, unless the record holds another fallible segment; then the message says it may have landed
  * - Transaction appears in blockchain history as partial success
  *
  * @param providers The providers to use to manage the transaction lifecycle.
@@ -120,11 +120,11 @@ const ledger9RemoveVerifierKeyFlow = async <C extends Contract.Any>(
  * @throws {TxFailedError} When transaction fails in either guaranteed or fallible phase.
  *         The error contains the finalized transaction data for debugging. Raised by both eras;
  *         `record.era` tells which.
- * @throws {EraMismatchError} with reason `'ledger8-maintenance-on-ledger9-network'` When a retained-era artifact is used after the fork.
- * @throws {Ledger8SigningKeyError} with reason `'unavailable'` When the retained-era overload finds no usable key.
- * @throws {MaintenanceAuthorityMismatchError} When the retained-era overload holds a key that is not
+ * @throws {EraMismatchError} with reason `'ledger8-maintenance-on-ledger9-network'` When a ledger 8 artifact is used after the fork.
+ * @throws {Ledger8SigningKeyError} with reason `'unavailable'` When the ledger 8 overload finds no usable key.
+ * @throws {MaintenanceAuthorityMismatchError} When the ledger 8 overload holds a key that is not
  *         the contract's maintenance authority. Raised before anything is proven.
- * @throws {InvalidArgumentError} When the contract state, or the retained-era artifact, declares no
+ * @throws {InvalidArgumentError} When the contract state, or the ledger 8 artifact, declares no
  *         such circuit. Raised before anything is composed.
  * @throws {BlankVerifierKeySlotError} When the circuit's verifier key slot holds no key. Raised before
  *         anything is composed.

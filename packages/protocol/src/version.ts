@@ -17,6 +17,7 @@ import { UnknownProtocolVersionError, type VersionResolutionPath } from './error
 import {
   CURRENT_LEDGER_ERA,
   type CurrentLedgerEra,
+  isNewerEra,
   LEDGER_ERAS,
   type LedgerEra,
   RETAINED_LEDGER_ERAS,
@@ -30,6 +31,7 @@ import { LEDGER_TRANSACTION_TAGS, TRANSACTION_STAGES, type TransactionStage } fr
 export {
   CURRENT_LEDGER_ERA,
   type CurrentLedgerEra,
+  isNewerEra,
   LEDGER_ERAS,
   LEDGER_STATE_KINDS,
   LEDGER_STATE_TAGS,
@@ -136,12 +138,8 @@ export const versionOfRecord = (record: VersionedRecord): LedgerEra =>
  * Queries `source` for the network's latest protocol version and
  * resolves it to a {@link LedgerEra}.
  *
- * The source is expected to read the network on every call. This is the
- * construct path: the era being resolved is the one a transaction built now
- * will land in, and a stale reading is wrong exactly at the fork boundary,
- * where that question matters. `PublicDataProvider.queryLatestProtocolVersion`
- * states the same prohibition as a requirement on its implementations; this
- * parameter is a structural type, so nothing here can enforce it. See ADR 0007.
+ * `source` must read the network on every call, never cache: a stale reading
+ * is wrong exactly at the fork boundary. See ADR 0007.
  *
  * @param source The indexer or node client to ask for the latest version.
  * @returns A promise for the {@link LedgerEra} of the network's latest block.

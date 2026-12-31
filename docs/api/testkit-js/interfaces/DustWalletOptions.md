@@ -1,0 +1,21 @@
+[**@midnightntwrk/testkit-js v5.0.3**](../README.md)
+
+***
+
+## Properties
+
+### additionalFeeOverhead
+
+> **additionalFeeOverhead**: `bigint`
+
+***
+
+### feeBlocksMargin
+
+> **feeBlocksMargin**: `number`
+
+***
+
+### ledgerParams
+
+> **ledgerParams**: `LedgerParameters`

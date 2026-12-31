@@ -30,46 +30,45 @@ export const LEDGER_ERAS = Object.freeze(['v8', 'v9'] as const);
 export type LedgerEra = (typeof LEDGER_ERAS)[number];
 
 /**
- * The era whose objects this build links eagerly, today through `./v9`.
+ * Whether `left` is a strictly newer ledger era than `right`.
  *
- * "Current" is relative: today it is ledger 9 (`'v9'`). At the next hard fork it
- * moves to the new ledger and ledger 9 joins {@link RetainedLedgerEra}. Code
- * bound to one ledger is named after that ledger (`Ledger9*`) instead.
+ * Read off the position in {@link LEDGER_ERAS}, which is declared oldest-first, so an era appended
+ * there needs no change here.
+ */
+export const isNewerEra = (left: LedgerEra, right: LedgerEra): boolean =>
+  LEDGER_ERAS.indexOf(left) > LEDGER_ERAS.indexOf(right);
+
+/**
+ * The era this build links eagerly: `'v9'` today; it moves at the next hard
+ * fork. Use it instead of restating "which era is now" as a literal.
  *
- * A protocol fact rather than a consumer's choice: it is decided by which
- * ledger the package links eagerly, and every other era is reached lazily and
- * crosses package boundaries as bytes. Declared here so that no package
- * downstream restates "which era is now" as a literal of its own.
+ * The type is the single literal, not {@link LedgerEra}, so a union of both
+ * eras' results narrows on `era`.
  *
- * The type is the single literal, not {@link LedgerEra}, so a value typed
- * by it DISCRIMINATES: `midnight-js-contracts` types a current-era result's
- * `era` with it, so a union of both eras' results narrows on `era`.
+ * @see ADR 0018
  */
 export const CURRENT_LEDGER_ERA = 'v9' as const satisfies LedgerEra;
 export type CurrentLedgerEra = typeof CURRENT_LEDGER_ERA;
 
 /**
- * Every era this build still speaks but does not run live: its runtime is
- * loaded only on demand, through `loadLedger8Protocol`.
+ * Every era except {@link CURRENT_LEDGER_ERA}. Today that is only ledger 8 (`'v8'`).
  *
- * "Retained" is relative: today the set is ledger 8 (`'v8'`). At the next hard
- * fork the then-current ledger joins it. Code bound to one ledger is named
- * after that ledger (`Ledger8*`) instead.
- *
- * Defined as the complement of {@link CURRENT_LEDGER_ERA}, so a further
- * era joins this set by being added to {@link LEDGER_ERAS} and nothing
- * else. The value list below is checked against that complement at build time.
+ * @deprecated Will be removed in the next major release. Use
+ * `Exclude<LedgerEra, CurrentLedgerEra>` instead.
  */
 export type RetainedLedgerEra = Exclude<LedgerEra, CurrentLedgerEra>;
 
+/**
+ * Every era except {@link CURRENT_LEDGER_ERA}. Today that is only ledger 8 (`'v8'`).
+ *
+ * @deprecated Will be removed in the next major release. Use
+ * `LEDGER_ERAS.filter((era): era is Exclude<LedgerEra, CurrentLedgerEra> => era !== CURRENT_LEDGER_ERA)`
+ * instead.
+ */
 export const RETAINED_LEDGER_ERAS = Object.freeze(['v8'] as const satisfies readonly RetainedLedgerEra[]);
 
-// Compile-time-only guard, in the same shape `version.ts` uses for its node-major
-// table: a retained era missing from the list above stops this assignment
-// type-checking. The tuple wrapping is load-bearing — a bare
-// `Exclude<...> extends never` would distribute over the empty union and hold
-// no matter what the list says.
-const _everyRetainedEraIsListed: [
+// A tuple, not a bare `Exclude<...> extends never`, which would hold for any list.
+const _everyOlderEraIsListed: [
   Exclude<RetainedLedgerEra, (typeof RETAINED_LEDGER_ERAS)[number]>
 ] extends [never]
   ? true

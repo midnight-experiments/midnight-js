@@ -13,10 +13,10 @@
  * limitations under the License.
  */
 
-import { type LedgerEra, NO_CIRCUIT } from '@midnight-ntwrk/midnight-js-protocol';
-import { InvariantViolationError, MidnightJsError } from '@midnight-ntwrk/midnight-js-protocol/errors';
-import type { ContractAddress, SigningKey } from '@midnight-ntwrk/midnight-js-protocol/v9/compact-runtime';
-import { CURRENT_LEDGER_ERA } from '@midnight-ntwrk/midnight-js-protocol/version';
+import { type LedgerEra, NO_CIRCUIT } from '@midnightntwrk/midnight-js-protocol';
+import { InvariantViolationError, MidnightJsError } from '@midnightntwrk/midnight-js-protocol/errors';
+import type { ContractAddress, SigningKey } from '@midnightntwrk/midnight-js-protocol/v9/compact-runtime';
+import { CURRENT_LEDGER_ERA, RETAINED_LEDGER_ERAS } from '@midnightntwrk/midnight-js-protocol/version';
 import {
   type AnyProvableCircuitId,
   FailFallible,
@@ -25,8 +25,8 @@ import {
   type ProviderMethod,
   SegmentFail,
   type SerializedContractState
-} from '@midnight-ntwrk/midnight-js-types';
-import { CONTRACTS_ERROR_CATEGORIES, CONTRACTS_ERROR_CODES } from '@midnight-ntwrk/midnight-js-utils';
+} from '@midnightntwrk/midnight-js-types';
+import { CONTRACTS_ERROR_CATEGORIES, CONTRACTS_ERROR_CODES } from '@midnightntwrk/midnight-js-utils';
 
 import { NEITHER_ERA_CONTRACT_MESSAGE } from './ledger8-contract';
 
@@ -34,8 +34,8 @@ const assignDefined = (target: object, values: Readonly<Record<string, unknown>>
   Object.assign(target, Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined)));
 };
 
-const hideSigningKey = (target: object, signingKey: SigningKey): void => {
-  Object.defineProperty(target, 'signingKey', { value: signingKey, enumerable: false });
+const hideMember = (target: object, name: 'signingKey' | 'privateState', value: unknown): void => {
+  Object.defineProperty(target, name, { value, enumerable: false });
 };
 
 // `SubmitTxOptions.circuitId` is a single id or a list — a merged transaction
@@ -71,9 +71,9 @@ const formatCircuitClause = (circuitId: string | readonly string[] | undefined):
  * {@link EraInvariantViolationError.expected} names the only era this flow can
  * accept back, and so which direction the violation went. For the current
  * era's flows that is the era they submit, which is always `'v9'` — the
- * default, so call sites that predate the retained-era pipelines read exactly
- * as they did before it existed. The retained era's finalizing path passes the
- * network's ledger version instead: it composes retained-era transactions but is
+ * default, so call sites that predate the ledger 8 pipelines read exactly
+ * as they did before it existed. The ledger 8 finalizing path passes the
+ * network's ledger version instead: it composes ledger 8 transactions but is
  * recorded by whichever ledger the network is on, so the network, not the pipeline, is what
  * the record has to agree with.
  *
@@ -170,6 +170,8 @@ export type EraMismatchReason =
   /** A result whose `era` tag names neither pipeline. `detail` carries the value received. */
   | 'unrecognised-result-era';
 
+const RESULT_ERA_TAGS = [CURRENT_LEDGER_ERA, ...RETAINED_LEDGER_ERAS].map((era) => `'${era}'`).join(' or ');
+
 const ERA_MISMATCH_MESSAGES: Readonly<Record<EraMismatchReason, string>> = Object.freeze({
   // Named as the mistake it is: the raw instance and the container both carry `impureCircuits`, so
   // nothing about the value the caller passed looks wrong to it.
@@ -264,7 +266,7 @@ const ERA_MISMATCH_MESSAGES: Readonly<Record<EraMismatchReason, string>> = Objec
     'which serves contracts of both eras.',
   'unrecognised-result-era':
     `A result carried an era tag naming neither pipeline. ` +
-    `Results are tagged '${CURRENT_LEDGER_ERA}' or 'v8' by the pipeline that built ` +
+    `Results are tagged ${RESULT_ERA_TAGS} by the pipeline that built ` +
     `them. A tag lost in transit -- through a queue, a JSON boundary, a structured clone -- cannot be ` +
     `recovered here: narrow the result before it crosses that boundary, or carry the era beside it. ` +
     `A result stored under a 5.0.0 pre-release carries 'ledger9' or 'ledger8': map those to 'v9' and 'v8'.`
@@ -327,15 +329,15 @@ export class EraMismatchError extends MidnightJsError {
 }
 
 /**
- * An error indicating that the ledger version this operation read from the network is a different ledger era from
- * the one the contract state it fetched was written by, and that a fresh read of the network's ledger version
- * confirms the first reading was the stale half.
+ * An error indicating that the contract state this operation fetched was written by a newer ledger era than the
+ * ledger version it read from the network, and that a fresh read of the network's ledger version, no longer older
+ * than the state, confirms the first reading was the stale half.
  *
  * The two are read at separate moments, so during the fork window an operation can start from a
  * network version reading that is already behind the state it goes on to fetch.
  *
  * The message deliberately does NOT claim which of the two readings moved: the check establishes
- * that they disagree and that a fresh read agrees with the state, never a direction. Do not add
+ * that they disagree and that a fresh read is no longer older than the state, never a direction. Do not add
  * one.
  *
  * @see {@link EraDispatch} for the five-step check that produces this error.
@@ -354,8 +356,8 @@ export class NetworkVersionStateMismatchError extends MidnightJsError {
   ) {
     super(
       `This operation started while the network reported ledger '${networkVersion}', but the contract state it ` +
-        `fetched carries a '${stateEra}' version tag, and reading the network's ledger version again returned ` +
-        `'${stateEra}' as well. The ledger this operation started from is not the one the network now reports, ` +
+        `fetched carries a '${stateEra}' version tag, and reading the network's ledger version again returned a ` +
+        `ledger no older than '${stateEra}'. The ledger this operation started from is not the one the network now reports, ` +
         `which is what happens while the network crosses the ledger fork. Re-run the operation: it reads the ` +
         `network's ledger version again and runs against the ledger it now reports.`
     );
@@ -567,10 +569,10 @@ export interface SubmittedTransaction {
 export type SubmittedOperation = SubmittedContractOperation | SubmittedTransaction;
 
 // The remediation, written once per operation kind. The kinds do NOT share one
-// text, and the reason is not tone: after the network has crossed, a retained-era
+// text, and the reason is not tone: after the network has crossed, a ledger 8
 // CALL can simply be run again -- it lands on the keep-state pipeline with no
-// change to the caller's code -- while a retained-era DEPLOY or MAINTENANCE
-// update cannot be run again at all, because the retained era has neither after
+// change to the caller's code -- while a ledger 8 DEPLOY or MAINTENANCE
+// update cannot be run again at all, because ledger 8 has neither after
 // the fork. Telling a deployer or a maintainer to re-run would send them at a refusal.
 //
 // Every text opens with the same first step, and its position is load-bearing:
@@ -581,8 +583,8 @@ export type SubmittedOperation = SubmittedContractOperation | SubmittedTransacti
 //
 // Every kind is reachable in production: `call` through `submitCallTx`,
 // `deploy` through `deployContract`'s, `submitDeployTx`'s and `submitLedger8DeployTx`'s
-// retained-era paths, and `maintenance`
-// through the retained-era overloads of the governance functions. `kind: 'deploy'`
+// ledger 8 paths, and `maintenance`
+// through the ledger 8 overloads of the governance functions. `kind: 'deploy'`
 // is set at exactly one place, inside `deployLedger8Contract`, and `kind: 'maintenance'`
 // inside `submitLedger8MaintenanceTx`.
 const FORK_CROSSED_MESSAGES: Readonly<
@@ -855,6 +857,17 @@ export class ZswapOutputResolutionError extends MidnightJsError {
   }
 }
 
+/** The ledger refused a call's transaction before it was proven; its refusal is on `cause`. */
+export class TxNotWellFormedError extends MidnightJsError {
+  readonly code = CONTRACTS_ERROR_CODES.TX_NOT_WELL_FORMED;
+  readonly category = CONTRACTS_ERROR_CATEGORIES[CONTRACTS_ERROR_CODES.TX_NOT_WELL_FORMED];
+
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = 'TxNotWellFormedError';
+  }
+}
+
 /** No contract is deployed at the given address on the network the providers point to. */
 export class ContractNotFoundError extends MidnightJsError {
   readonly code = CONTRACTS_ERROR_CODES.CONTRACT_NOT_FOUND;
@@ -902,6 +915,8 @@ export interface TxFailedDetails {
   readonly circuitId?: string | readonly string[];
   /** A deploy (the authority the contract was built with) or a replacement (the new authority). */
   readonly signingKey?: SigningKey;
+  /** A call (the next private state) or a deploy (the private state the constructor produced). Never stored. */
+  readonly privateState?: unknown;
 }
 
 const TX_FAILED_NOUNS: Readonly<Record<TxFailedOperation, string>> = {
@@ -916,31 +931,45 @@ const FAIL_FALLIBLE_OUTCOME =
   "The guaranteed effects were kept, so some of this operation's effects may be on chain. No private state " +
   'was stored locally. Read the record and the chain before repeating the operation.';
 
-const txFailedFollowUp = (operation: TxFailedOperation, fallible: boolean, circuits: string): string | undefined => {
+const UNSTORED_PRIVATE_STATE =
+  'The private state this operation computed was not stored. It is on this error as `privateState`.';
+
+const MAY_HAVE_LANDED =
+  'The record does not show that the failed segment was this operation, so it may have landed. ' +
+  'Read the chain before repeating it.';
+
+const onlyOneFallibleSegment = (record: FinalizedTxRead): boolean =>
+  [...(record.segmentStatusMap?.keys() ?? [])].filter((segment) => segment !== 0).length === 1;
+
+const txFailedFollowUp = (
+  operation: TxFailedOperation,
+  fallible: boolean,
+  circuits: string,
+  record: FinalizedTxRead
+): string | undefined => {
+  if (operation !== 'call' && fallible && !onlyOneFallibleSegment(record)) {
+    return MAY_HAVE_LANDED;
+  }
   switch (operation) {
     case 'call':
       return fallible
         ? undefined
         : 'No private state was stored, and no effect of this call landed on chain, so the local state still matches it.';
     case 'deploy':
-      return (
-        (fallible
-          ? "A contract deployment sits in the guaranteed phase, so the contract may exist on chain, under the maintenance authority built from this error's 'signingKey'. Keep that key: nothing else holds a copy, and without it the contract can never be maintained."
-          : "Nothing was deployed and no private state was stored. This error's 'signingKey' carries the key this attempt would have used, so an address that turns out to hold a contract after all is still maintainable.") +
-        ' Check the contract address before deploying again: a deploy mints a fresh nonce, so a second attempt lands at a different address and would leave two copies of the contract on chain.'
-      );
+      return fallible
+        ? 'A contract deployment runs in the fallible phase, so the contract was not deployed.'
+        : 'Nothing was deployed and no private state was stored.';
     case 'insert-verifier-key':
     case 'remove-verifier-key':
       return fallible
-        ? `Read the contract's verifier key for ${circuits} before retrying: the update may have landed.`
+        ? `A maintenance update runs in the fallible phase, so the update for ${circuits} was not applied.`
         : undefined;
     case 'replace-authority':
       return (
-        "The new key was NOT stored; the store still holds the old one. Keep this error's 'signingKey': if the " +
-        'replacement landed after all, it is the only key that authorizes the contract. To find out, read the ' +
-        "contract state with `publicDataProvider.queryContractState(address)` and compare its " +
-        "`maintenanceAuthority` committee with `signatureVerifyingKey(error.signingKey)`. If the new key is " +
-        'there, store it with `privateStateProvider.setSigningKey(address, error.signingKey)`.'
+        (fallible
+          ? 'A maintenance update runs in the fallible phase, so the replacement was not applied.'
+          : 'Nothing landed, so the replacement was not applied.') +
+        ' The contract and the store still hold the old key, which still authorizes the contract.'
       );
   }
 };
@@ -965,7 +994,8 @@ const describeTxFailure = (operation: TxFailedOperation, record: FinalizedTxRead
     head,
     describeFailedSegments(record),
     fallible ? FAIL_FALLIBLE_OUTCOME : undefined,
-    txFailedFollowUp(operation, fallible, circuits)
+    txFailedFollowUp(operation, fallible, circuits, record),
+    details.privateState === undefined ? undefined : UNSTORED_PRIVATE_STATE
   ]
     .filter((part): part is string => part !== undefined)
     .join(' ');
@@ -982,9 +1012,14 @@ const describeTxFailure = (operation: TxFailedOperation, record: FinalizedTxRead
  * provider that keeps no transaction bytes leaves `record.tx` out.
  *
  * {@link TxFailedError.signingKey} is NAMED in the message but never rendered
- * into it: after a failed deploy or replacement it may be the only copy of the
- * authority over a contract that landed. It is not enumerable, so a logger that
+ * into it, because it is key material. It is not enumerable, so a logger that
  * serializes an error's properties does not write it out.
+ *
+ * {@link TxFailedError.privateState} is the private state a call or a deploy
+ * computed. Nothing stores it, whatever the status. On `FailFallible` some of the
+ * operation may be on chain, so read the chain and decide whether to store it with
+ * your private state provider. A scope carries only the state after its last call. It is hidden the
+ * same way as the signing key.
  *
  * Branch on the registered code rather than `instanceof` where more than one
  * copy of this package may be loaded.
@@ -995,6 +1030,7 @@ export class TxFailedError extends MidnightJsError {
   declare readonly contractAddress?: ContractAddress;
   declare readonly circuitId?: string | readonly string[];
   declare readonly signingKey?: SigningKey;
+  declare readonly privateState?: unknown;
 
   /**
    * @param operation The operation whose transaction failed.
@@ -1004,7 +1040,7 @@ export class TxFailedError extends MidnightJsError {
   constructor(
     operation: 'deploy' | 'replace-authority',
     record: FinalizedTxRead,
-    details: { readonly contractAddress: ContractAddress; readonly signingKey: SigningKey }
+    details: { readonly contractAddress: ContractAddress; readonly signingKey: SigningKey; readonly privateState?: unknown }
   );
   constructor(
     operation: 'insert-verifier-key' | 'remove-verifier-key',
@@ -1014,7 +1050,11 @@ export class TxFailedError extends MidnightJsError {
   constructor(
     operation: 'call',
     record: FinalizedTxRead,
-    details: { readonly circuitId: string | readonly string[]; readonly contractAddress?: ContractAddress }
+    details: {
+      readonly circuitId: string | readonly string[];
+      readonly contractAddress?: ContractAddress;
+      readonly privateState?: unknown;
+    }
   );
   constructor(
     readonly operation: TxFailedOperation,
@@ -1025,7 +1065,10 @@ export class TxFailedError extends MidnightJsError {
     this.name = 'TxFailedError';
     assignDefined(this, { contractAddress: details.contractAddress, circuitId: details.circuitId });
     if (details.signingKey !== undefined) {
-      hideSigningKey(this, details.signingKey);
+      hideMember(this, 'signingKey', details.signingKey);
+    }
+    if (details.privateState !== undefined) {
+      hideMember(this, 'privateState', details.privateState);
     }
   }
 }
@@ -1264,7 +1307,7 @@ export class VerifierKeyMismatchError extends MidnightJsError {
 }
 
 /**
- * The sentence a post-submission retained-era deploy refusal ends on.
+ * The sentence a post-submission ledger 8 deploy refusal ends on.
  *
  * One text rather than one per condition: the conditions below differ in WHY
  * the deployment could not be confirmed, and not at all in what the caller has
@@ -1311,9 +1354,9 @@ export class Ledger8AmbiguousEntryPointError extends MidnightJsError {
 
 export const LEDGER8_CONSTRUCTOR_ENTRY_POINT = 'initialState';
 
-/** Why a retained-era signing key could not be used. */
+/** Why a ledger 8 signing key could not be used. */
 export type Ledger8SigningKeyReason =
-  /** A key the caller supplied in this call is not one the retained era can sign with. */
+  /** A key the caller supplied in this call is not one ledger 8 can sign with. */
   | 'unusable'
   /** A maintenance update found no usable key held for the contract it targets. */
   | 'unavailable';
@@ -1337,18 +1380,18 @@ const LEDGER8_SIGNING_KEY_MESSAGES: Readonly<Record<Ledger8SigningKeyReason, (co
   });
 
 /**
- * An error indicating that a signing key is not usable by the retained era.
+ * An error indicating that a signing key is not usable by ledger 8.
  *
- * `reason` is `'unusable'` when a key the caller supplied in this call - on a retained-era deploy, an
- * attach, or an authority replacement - is not one the retained era can sign with. It is refused
+ * `reason` is `'unusable'` when a key the caller supplied in this call - on a ledger 8 deploy, an
+ * attach, or an authority replacement - is not one ledger 8 can sign with. It is refused
  * BEFORE anything is composed or stored. Stored unchecked, a key the read rejects is reported on the
  * attach that supplied it and read as ABSENT on every later one, and the bad entry has by then
  * already replaced whatever was held there. The caller can correct it, because the value came from
  * the caller, in this call.
  *
- * `reason` is `'unavailable'` when a retained-era maintenance update found no signing key it can
+ * `reason` is `'unavailable'` when a ledger 8 maintenance update found no signing key it can
  * sign with for the contract it targets: nothing is stored for the address, the stored entry is not
- * a retained-era key, or the store could not be read, in which case the read failure is on `cause`.
+ * a ledger 8 key, or the store could not be read, in which case the read failure is on `cause`.
  * Raised before anything is composed or proven. Unlike an attach, which reports an unusable entry as
  * absent, a maintenance update cannot proceed without the key.
  *
@@ -1376,7 +1419,7 @@ export class Ledger8SigningKeyError extends MidnightJsError {
   }
 }
 
-/** The retained-era operation a submitted transaction belongs to. */
+/** The ledger 8 operation a submitted transaction belongs to. */
 export type Ledger8KeyedOperation = 'deploy' | 'replace-authority';
 
 const LEDGER8_UNCONFIRMED_MESSAGES: Readonly<
@@ -1401,7 +1444,7 @@ const LEDGER8_UNCONFIRMED_MESSAGES: Readonly<
 });
 
 /**
- * An error indicating that a retained-era transaction carrying a signing key was submitted, but what
+ * An error indicating that a ledger 8 transaction carrying a signing key was submitted, but what
  * the chain did with it could not be confirmed.
  *
  * `operation` `'deploy'`: covers the read surface rejecting, a record whose version tag is missing or
@@ -1446,7 +1489,7 @@ export class Ledger8UnconfirmedError extends MidnightJsError {
   ) {
     super(LEDGER8_UNCONFIRMED_MESSAGES[operation](contractAddress, cause), { cause });
     this.name = 'Ledger8UnconfirmedError';
-    hideSigningKey(this, signingKey);
+    hideMember(this, 'signingKey', signingKey);
   }
 }
 
@@ -1480,7 +1523,7 @@ const LEDGER8_NOT_STORED_MESSAGES: Readonly<
 });
 
 /**
- * An error indicating that a retained-era operation was CONFIRMED on chain, but the private-state
+ * An error indicating that a ledger 8 operation was CONFIRMED on chain, but the private-state
  * provider refused to record it locally.
  *
  * `operation` `'deploy'`: distinct from {@link Ledger8UnconfirmedError}, which covers the window where
@@ -1537,11 +1580,11 @@ export class Ledger8NotStoredError extends MidnightJsError {
   ) {
     super(LEDGER8_NOT_STORED_MESSAGES[operation](contractAddress, stage), { cause });
     this.name = 'Ledger8NotStoredError';
-    hideSigningKey(this, signingKey);
+    hideMember(this, 'signingKey', signingKey);
   }
 }
 
-/** Why a retained-era call cannot be composed. */
+/** Why a ledger 8 call cannot be composed. */
 export type Ledger8CallUnsupportedReason =
   /** The call would spend a shielded coin the contract already holds on chain. */
   | 'shielded-spend'
@@ -1575,7 +1618,7 @@ const LEDGER8_CALL_UNSUPPORTED_MESSAGES: Readonly<
 });
 
 /**
- * An error indicating that a retained-era call cannot be composed, refused BEFORE the offer is built.
+ * An error indicating that a ledger 8 call cannot be composed, refused BEFORE the offer is built.
  *
  * `reason` `'shielded-spend'`: the call would spend a shielded coin the contract already holds on
  * chain, which this pipeline structurally cannot compose. A coin the same call produced is NOT
@@ -1584,15 +1627,15 @@ const LEDGER8_CALL_UNSUPPORTED_MESSAGES: Readonly<
  *
  * `reason` `'unmappable-recipient'`: the call would pay a shielded coin to a user-owned recipient
  * whose encryption public key it cannot resolve: not the calling wallet, not the burn address, and
- * not a key in the caller's `additionalCoinEncPublicKeyMappings`. Raised by a retained-era deploy
+ * not a key in the caller's `additionalCoinEncPublicKeyMappings`. Raised by a ledger 8 deploy
  * too, whose options carry no mappings, with `circuitId` set to `'initialState'`; the message then
  * names the constructor and gives the deploy-specific advice. Refusal rather than a best effort is the
  * only answer that cannot lose a coin: encrypting the output to the caller's own key would compose,
  * prove, balance and submit, and leave the recipient owning a coin it could never discover.
  *
- * @see {@link ErrorTaxonomy} for what the retained-era path is missing and why this refuses before
+ * @see {@link ErrorTaxonomy} for what the ledger 8 path is missing and why this refuses before
  * the offer is built.
- * @see {@link KeepStatePipeline} for how the retained-era path resolves each recipient's encryption key.
+ * @see {@link KeepStatePipeline} for how the ledger 8 path resolves each recipient's encryption key.
  */
 export class Ledger8CallUnsupportedError extends MidnightJsError {
   readonly code = CONTRACTS_ERROR_CODES.LEDGER8_CALL_UNSUPPORTED;

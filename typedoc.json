@@ -9,7 +9,7 @@
   "entryPointStrategy": "packages",
   "exclude": ["packages/compact"],
   "externalSymbolLinkMappings": {
-    "@midnight-ntwrk/midnight-js-types": {
+    "@midnightntwrk/midnight-js-types": {
       "ProofProvider": "#",
       "PublicDataProvider": "#",
       "PrivateStateProvider": "#",
@@ -21,16 +21,22 @@
     "@midnightntwrk/ledger-v9": {
       "*": "https://github.com/midnightntwrk/midnight-ledger"
     },
-    "@midnight-ntwrk/compact-js": {
-      "*": "https://github.com/midnightntwrk/midnight-sdk"
+    "@midnightntwrk/compact-js": {
+      "*": "https://github.com/midnightntwrk/compact-js"
     },
     "@midnight-ntwrk/compact-runtime": {
       "*": "https://github.com/LFDT-Minokawa/compact"
     },
-    "@midnight-ntwrk/platform-js": {
-      "*": "https://github.com/midnightntwrk/midnight-sdk"
+    "@midnightntwrk/platform-js": {
+      "*": "https://github.com/midnightntwrk/platform-js"
     },
     "@midnightntwrk/onchain-runtime-v4": {
+      "*": "https://github.com/midnightntwrk/midnight-ledger"
+    },
+    "@midnight-ntwrk/onchain-runtime-v3": {
+      "*": "https://github.com/midnightntwrk/midnight-ledger"
+    },
+    "@midnightntwrk/ledger-v8": {
       "*": "https://github.com/midnightntwrk/midnight-ledger"
     },
     "@apollo/client": {
