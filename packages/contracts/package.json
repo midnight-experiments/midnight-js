@@ -1,6 +1,6 @@
 {
   "name": "@midnightntwrk/midnight-js-contracts",
-  "version": "6.0.0",
+  "version": "6.0.0+umbradb.1",
   "type": "module",
   "description": "MidnightJS module for interacting with contracts",
   "types": "dist/index.d.ts",
@@ -13,7 +13,7 @@
   "sideEffects": false,
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/midnightntwrk/midnight-js.git",
+    "url": "git+https://github.com/midnight-experiments/midnight-js.git",
     "directory": "packages/contracts"
   },
   "homepage": "https://github.com/midnightntwrk/midnight-js/tree/main/packages/contracts#readme",
