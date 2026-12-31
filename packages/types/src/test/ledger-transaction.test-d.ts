@@ -13,8 +13,8 @@
  * limitations under the License.
  */
 
-import type { FinalizedTransaction as Ledger9FinalizedTransaction } from '@midnight-ntwrk/midnight-js-protocol/v9';
-import { Transaction } from '@midnight-ntwrk/midnight-js-protocol/v9';
+import type { FinalizedTransaction as Ledger9FinalizedTransaction } from '@midnightntwrk/midnight-js-protocol/v9';
+import { Transaction } from '@midnightntwrk/midnight-js-protocol/v9';
 import { describe, expectTypeOf, it } from 'vitest';
 
 import {
@@ -104,13 +104,13 @@ describe('LedgerTransaction.deserialize', () => {
   });
 
   it('decodes the tx of a record of either era with a class per era', () => {
-    expectTypeOf(finalizedTxRead.tx?.deserialize({ v8: CallerTransaction, v9: CallerTransaction })).toEqualTypeOf<
-      CallerTransaction<'signature', 'proof', 'binding'> | undefined
+    expectTypeOf(finalizedTxRead.tx.deserialize({ v8: CallerTransaction, v9: CallerTransaction })).toEqualTypeOf<
+      CallerTransaction<'signature', 'proof', 'binding'>
     >();
   });
 
   it('decodes the tx of a record narrowed to one era with that era class only', () => {
-    const decode = (record: FinalizedTxRead) => (record.era === 'v9' ? record.tx?.deserialize({ v9: CallerTransaction }) : undefined);
+    const decode = (record: FinalizedTxRead) => (record.era === 'v9' ? record.tx.deserialize({ v9: CallerTransaction }) : undefined);
 
     expectTypeOf(decode).returns.toEqualTypeOf<CallerTransaction<'signature', 'proof', 'binding'> | undefined>();
   });
@@ -144,14 +144,14 @@ describe('LedgerTransaction.deserialize', () => {
 });
 
 describe('finalized transaction records', () => {
-  it('carry the transaction as a finalized handle of the record era, or leave it out', () => {
-    expectTypeOf<Ledger9FinalizedTxData['tx']>().toEqualTypeOf<LedgerTransaction<'Finalized', 'v9'> | undefined>();
-    expectTypeOf<Ledger8FinalizedTxData['tx']>().toEqualTypeOf<LedgerTransaction<'Finalized', 'v8'> | undefined>();
-    expectTypeOf<FinalizedTxRead['tx']>().toExtend<FinalizedTx | undefined>();
+  it('carry the transaction as a finalized handle of the record era', () => {
+    expectTypeOf<Ledger9FinalizedTxData['tx']>().toEqualTypeOf<LedgerTransaction<'Finalized', 'v9'>>();
+    expectTypeOf<Ledger8FinalizedTxData['tx']>().toEqualTypeOf<LedgerTransaction<'Finalized', 'v8'>>();
+    expectTypeOf<FinalizedTxRead['tx']>().toExtend<FinalizedTx>();
   });
 
   it('narrow the era of tx when narrowing on version', () => {
-    const txEraOf = (record: FinalizedTxRead) => (record.era === 'v8' ? record.tx?.era : undefined);
+    const txEraOf = (record: FinalizedTxRead) => (record.era === 'v8' ? record.tx.era : undefined);
 
     expectTypeOf(txEraOf).returns.toEqualTypeOf<'v8' | undefined>();
   });

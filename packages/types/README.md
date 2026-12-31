@@ -5,7 +5,7 @@ Shared data types, interfaces, and provider contracts for all Midnight.js module
 ## Installation
 
 ```bash
-yarn add @midnight-ntwrk/midnight-js-types
+yarn add @midnightntwrk/midnight-js-types
 ```
 
 ## Quick Start
@@ -19,7 +19,7 @@ import {
   SucceedEntirely,
   FailFallible,
   FailEntirely
-} from '@midnight-ntwrk/midnight-js-types';
+} from '@midnightntwrk/midnight-js-types';
 ```
 
 ## Provider Interfaces
@@ -37,7 +37,7 @@ interface MidnightProviders<PCK, PSI, PS> {
   walletProvider: WalletProvider;                       // Transaction balancing
   midnightProvider: MidnightProvider;                   // Transaction submission
   config: MidnightConfig;                               // Network id and transaction TTL
-  loggerProvider?: LoggerProvider;                      // Optional logging
+  loggerProvider?: LoggerProvider;                      // Optional logging, e.g. a pino instance
 }
 
 interface MidnightConfig {
@@ -56,7 +56,8 @@ interface MidnightConfig {
 | `ProofProvider`        | ZK proof generation                      |
 | `WalletProvider`       | Transaction balancing and signing        |
 | `MidnightProvider`     | Transaction submission to network        |
-| `LoggerProvider`       | Logging utilities                        |
+| `LoggerProvider`       | Logger the framework writes to (a pino instance fits) |
+| `MidnightLogger`       | Narrow logger: `(fields, message)` methods |
 
 ## ZK Artifacts
 
@@ -125,7 +126,7 @@ three ways in and out of a handle:
   `TransactionDecodeFailedError`.
 
 ```typescript
-import { LedgerTransaction, type UnprovenTx } from '@midnight-ntwrk/midnight-js-types';
+import { LedgerTransaction, type UnprovenTx } from '@midnightntwrk/midnight-js-types';
 import { Transaction } from '@midnightntwrk/ledger-v9';
 
 const unprovenTx: UnprovenTx = LedgerTransaction.seal('v9', 'Unproven', ledgerUnprovenTx);
@@ -185,17 +186,19 @@ adapter also seals its answer, which can be a transaction object of any ledger
 copy or its bytes:
 
 ```typescript
-import { createLedger9MidnightProvider, createLedger9WalletProvider } from '@midnight-ntwrk/midnight-js-types';
+import { createLedger9MidnightProvider, createLedger9WalletProvider } from '@midnightntwrk/midnight-js-types';
 
-// The wallet runs its own copy of the ledger, so transactions cross as bytes.
-
-const walletProvider = createLedger9WalletProvider({
-  balanceTx: (tx, ttl) => wallet.balanceTransaction(tx.serialize(), ttl),
-  getCoinPublicKey: () => wallet.coinPublicKey,
-  getEncryptionPublicKey: () => wallet.encryptionPublicKey
-});
-const midnightProvider = createLedger9MidnightProvider((tx) => wallet.submitTransaction(tx.serialize()));
+const walletProvider = createLedger9WalletProvider(myWallet);
+const midnightProvider = createLedger9MidnightProvider((tx) => myWallet.submitTx(tx));
 ```
+
+`myWallet` is your wallet integration. It implements `balanceTx`,
+`getCoinPublicKey` and `getEncryptionPublicKey`, and has `submitTx(tx)` for
+finalized transactions. A wallet that runs its own copy of the ledger takes
+`tx.serialize()` and may answer with bytes. For one built on
+`@midnightntwrk/wallet-sdk` that serves both eras, see
+[`MidnightWalletProvider`](../../testkit-js/testkit-js/src/wallet/midnight-wallet-provider.ts)
+in testkit-js.
 
 ### Declaring the eras a provider serves
 
@@ -223,10 +226,10 @@ that same era at the stage the method produces, and refuses an era you did not s
 disagree with what the provider does:
 
 ```typescript
-import { createProofProviderFromHandlers } from '@midnight-ntwrk/midnight-js-types';
-import { loadLedger8Protocol } from '@midnight-ntwrk/midnight-js-protocol';
-import { proveLedger8Transaction } from '@midnight-ntwrk/midnight-js-protocol/prove';
-import { CostModel, Transaction } from '@midnight-ntwrk/midnight-js-protocol/v9';
+import { createProofProviderFromHandlers } from '@midnightntwrk/midnight-js-types';
+import { loadLedger8Protocol } from '@midnightntwrk/midnight-js-protocol';
+import { proveLedger8Transaction } from '@midnightntwrk/midnight-js-protocol/prove';
+import { CostModel, Transaction } from '@midnightntwrk/midnight-js-protocol/v9';
 
 const proofProvider = createProofProviderFromHandlers({
   v8: async (tx) =>
@@ -347,7 +350,7 @@ import {
   ExportDecryptionError,
   InvalidExportFormatError,
   ImportConflictError
-} from '@midnight-ntwrk/midnight-js-types';
+} from '@midnightntwrk/midnight-js-types';
 ```
 
 ## Exports
@@ -467,7 +470,7 @@ import {
 
   // Re-exports
   Transaction
-} from '@midnight-ntwrk/midnight-js-types';
+} from '@midnightntwrk/midnight-js-types';
 ```
 
 ## Architecture Documents

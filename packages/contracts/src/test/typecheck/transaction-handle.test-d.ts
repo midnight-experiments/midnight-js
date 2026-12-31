@@ -13,8 +13,8 @@
  * limitations under the License.
  */
 
-import type { Contract } from '@midnight-ntwrk/midnight-js-protocol/v9/compact-js/effect/Contract';
-import type { AnyProvableCircuitId, FinalizedTx, LedgerTransaction, UnprovenTx } from '@midnight-ntwrk/midnight-js-types';
+import type { Contract } from '@midnightntwrk/midnight-js-protocol/v9/compact-js/effect/Contract';
+import type { AnyProvableCircuitId, FinalizedTx, LedgerTransaction, UnprovenTx } from '@midnightntwrk/midnight-js-types';
 import { describe, expectTypeOf, it } from 'vitest';
 
 import type {
@@ -43,7 +43,7 @@ describe('every transaction the contracts barrel publishes is a handle', () => {
     >();
   });
 
-  it('carries the unproven transaction of a retained-era deploy as a v8 handle', () => {
+  it('carries the unproven transaction of a ledger 8 deploy as a v8 handle', () => {
     expectTypeOf<Ledger8UnsubmittedDeployTxData<Ledger8Contract>['private']['unprovenTx']>().toEqualTypeOf<
       LedgerTransaction<'Unproven', 'v8'>
     >();
@@ -53,18 +53,18 @@ describe('every transaction the contracts barrel publishes is a handle', () => {
     expectTypeOf<SubmitTxOptions<AnyProvableCircuitId>['unprovenTx']>().toEqualTypeOf<UnprovenTx>();
   });
 
-  it('carries the retained-era call result as an UnprovenTx and no transaction bytes', () => {
+  it('carries the ledger 8 call result as an UnprovenTx and no transaction bytes', () => {
     expectTypeOf<Ledger8CallResultPrivate<Ledger8Contract, AnyLedger8CircuitId>['unprovenTx']>().toEqualTypeOf<UnprovenTx>();
     expectTypeOf<Ledger8CallResultPrivate<Ledger8Contract, AnyLedger8CircuitId>>().not.toHaveProperty('txBytes');
   });
 
-  it('carries the finalized record as a FinalizedTx of the record era, or none', () => {
+  it('carries the finalized record as a FinalizedTx of the record era', () => {
     expectTypeOf<FinalizedCallTxData<Contract.Any, AnyProvableCircuitId>['public']['tx']>().toEqualTypeOf<
-      LedgerTransaction<'Finalized', 'v9'> | undefined
+      LedgerTransaction<'Finalized', 'v9'>
     >();
-    expectTypeOf<FinalizedDeployTxData<Contract.Any>['public']['tx']>().toExtend<FinalizedTx | undefined>();
+    expectTypeOf<FinalizedDeployTxData<Contract.Any>['public']['tx']>().toExtend<FinalizedTx>();
     expectTypeOf<Ledger8FinalizedCallTxData<Ledger8Contract, AnyLedger8CircuitId>['public']['tx']>().toEqualTypeOf<
-      LedgerTransaction<'Finalized', 'v8'> | LedgerTransaction<'Finalized', 'v9'> | undefined
+      LedgerTransaction<'Finalized', 'v8'> | LedgerTransaction<'Finalized', 'v9'>
     >();
   });
 });

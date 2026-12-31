@@ -13,11 +13,11 @@
  * limitations under the License.
  */
 
-import { COMMON_ERROR_CODES } from '@midnight-ntwrk/midnight-js-protocol/errors';
-import { type AlignedValue, type ContractAddress, type IntentHash, type PartitionedTranscript, type RawTokenType } from '@midnight-ntwrk/midnight-js-protocol/v9';
-import { type CompiledContract, type Contract } from '@midnight-ntwrk/midnight-js-protocol/v9/compact-js';
-import { StateValue } from '@midnight-ntwrk/midnight-js-protocol/v9/compact-runtime';
-import { CURRENT_LEDGER_ERA } from '@midnight-ntwrk/midnight-js-protocol/version';
+import { COMMON_ERROR_CODES } from '@midnightntwrk/midnight-js-protocol/errors';
+import { type AlignedValue, type ContractAddress, type IntentHash, type PartitionedTranscript, type RawTokenType } from '@midnightntwrk/midnight-js-protocol/v9';
+import { type CompiledContract, type Contract } from '@midnightntwrk/midnight-js-protocol/v9/compact-js';
+import { StateValue } from '@midnightntwrk/midnight-js-protocol/v9/compact-runtime';
+import { CURRENT_LEDGER_ERA } from '@midnightntwrk/midnight-js-protocol/version';
 import {
   type AnyPrivateState,
   type AnyProvableCircuitId,
@@ -27,7 +27,7 @@ import {
   type PrivateStateId,
   SegmentFail,
   SegmentSuccess
-} from '@midnight-ntwrk/midnight-js-types';
+} from '@midnightntwrk/midnight-js-types';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { isLedger8Result } from '../era-results';
@@ -419,7 +419,29 @@ describe('submit-call-tx', () => {
         vi.mocked(createLedger9UnprovenCallTx).mockResolvedValue(mockUnprovenCallTxData);
         vi.mocked(submitLedger9Payload).mockResolvedValue(mockFailedTxData);
 
-        await expect(submitCallTx(mockProviders, options)).rejects.toThrow(TxFailedError);
+        const error = await submitCallTx(mockProviders, options).catch((e: unknown) => e);
+
+        expect(error).toBeInstanceOf(TxFailedError);
+        expect((error as TxFailedError).privateState).toEqual(mockUnprovenCallTxData.private.nextPrivateState);
+        expect(contractStatesOf(mockProviders.privateStateProvider).set).not.toHaveBeenCalled();
+      });
+
+      it('hands back the private state after the last call of a FailFallible scope, and stores none', async () => {
+        const options = createBasicCallOptions({ privateStateId: mockPrivateStateId });
+        const base = createFailedTxData();
+        const first = { ...base, private: { ...base.private, nextPrivateState: { step: 'first' } } };
+        const second = { ...base, private: { ...base.private, nextPrivateState: { step: 'second' } } };
+        vi.mocked(submitLedger9Payload).mockResolvedValue(createMockFinalizedTxData(FailFallible));
+
+        const error = await withContractScopedTransaction(mockProviders, async (txCtx) => {
+          vi.mocked(createLedger9UnprovenCallTx).mockResolvedValue(first);
+          await submitCallTx(mockProviders, options, txCtx);
+          vi.mocked(createLedger9UnprovenCallTx).mockResolvedValue(second);
+          await submitCallTx(mockProviders, options, txCtx);
+        }).catch((e: unknown) => e);
+
+        expect(error).toBeInstanceOf(TxFailedError);
+        expect((error as TxFailedError).privateState).toBe(second.private.nextPrivateState);
         expect(contractStatesOf(mockProviders.privateStateProvider).set).not.toHaveBeenCalled();
       });
 
@@ -431,10 +453,12 @@ describe('submit-call-tx', () => {
         vi.mocked(createLedger9UnprovenCallTx).mockResolvedValue(mockUnprovenCallTxData);
         vi.mocked(submitLedger9Payload).mockResolvedValue(mockFailedTxData);
 
-        await expect(withContractScopedTransaction(mockProviders, async (txCtx) => {
+        const error = await withContractScopedTransaction(mockProviders, async (txCtx) => {
           await submitCallTx(mockProviders, options, txCtx);
-        })).rejects.toThrow(TxFailedError);
+        }).catch((e: unknown) => e);
 
+        expect(error).toBeInstanceOf(TxFailedError);
+        expect((error as TxFailedError).privateState).toEqual(mockUnprovenCallTxData.private.nextPrivateState);
         expect(contractStatesOf(mockProviders.privateStateProvider).set).not.toHaveBeenCalled();
       });
 
@@ -635,7 +659,7 @@ describe('submit-call-tx', () => {
           callTxData: mockUnprovenCallTxData
         });
         // The other side of the published guard: a current-era result is not
-        // the retained variant. Asserted on a result this suite actually produced,
+        // the ledger 8 variant. Asserted on a result this suite actually produced,
         // so the guard is checked against the era tag the pipeline really set.
         expect(isLedger8Result(result)).toBe(false);
       });

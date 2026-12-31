@@ -13,7 +13,9 @@
  * limitations under the License.
  */
 
-import { InvalidArgumentError } from '@midnight-ntwrk/midnight-js-protocol/errors';
+import { readFileSync } from 'node:fs';
+
+import { InvalidArgumentError } from '@midnightntwrk/midnight-js-protocol/errors';
 import {
   MaintenanceUpdate,
   sampleCoinPublicKey,
@@ -21,10 +23,10 @@ import {
   sampleSigningKey,
   Transaction,
   type UnprovenTransaction
-} from '@midnight-ntwrk/midnight-js-protocol/v9';
-import { ContractState as CompactContractState } from '@midnight-ntwrk/midnight-js-protocol/v9/compact-runtime';
-import { LedgerTransaction, type UnprovenTx } from '@midnight-ntwrk/midnight-js-types';
-import { assertDefined } from '@midnight-ntwrk/midnight-js-utils';
+} from '@midnightntwrk/midnight-js-protocol/v9';
+import { ContractOperation, ContractState as CompactContractState } from '@midnightntwrk/midnight-js-protocol/v9/compact-runtime';
+import { LedgerTransaction, type UnprovenTx } from '@midnightntwrk/midnight-js-types';
+import { assertDefined } from '@midnightntwrk/midnight-js-utils';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
@@ -99,12 +101,19 @@ describe('governance/unproven-tx', () => {
   });
 
   it('createUnprovenRemoveVerifierKeyTx returns an unproven v9 handle', async () => {
+    const keyedOperation = new ContractOperation();
+    keyedOperation.verifierKey = new Uint8Array(
+      readFileSync(new URL('../resources/compiled/shielded-map/keys/deposit.verifier', import.meta.url))
+    );
+    const stateWithOperation = new CompactContractState();
+    stateWithOperation.setOperation('op', keyedOperation);
+
     const tx = await createUnprovenRemoveVerifierKeyTx(
       mockZKProvider,
       mockCompiledContract,
       dummyContractAddress,
       'op',
-      dummyContractState,
+      stateWithOperation,
       dummySigningKey,
       dummyCPK,
       MOCK_CONFIG

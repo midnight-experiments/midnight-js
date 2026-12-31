@@ -1,0 +1,59 @@
+{
+  "manifest-version": "1",
+  "compiler-version": "0.37.0",
+  "compiler-commit": "60d8bf03033698ffcad47d905f861fcfae639859",
+  "language-version": "0.29.0",
+  "runtime-version": "0.22.0",
+  "compiler": {
+    "type": "directory",
+    "contract-info.json": {
+      "type": "file",
+      "size": 547,
+      "hash": "74b5178e87474beb0a9ca3279b1feffd28315507302f921785496b7dec872e23"
+    }
+  },
+  "contract": {
+    "type": "directory",
+    "index.d.ts": {
+      "type": "file",
+      "size": 1334,
+      "hash": "c967e128126907699ff638ed3bbc08b23969e36a7301e32ae16a2441395489c0"
+    },
+    "index.js": {
+      "type": "file",
+      "size": 11559,
+      "hash": "ad007ef7d49d9e92775d6c3a647f0e05553349b6d8824a4c02ad2de2a35d7368"
+    },
+    "index.js.map": {
+      "type": "file",
+      "size": 515,
+      "hash": "8a38738e3de6f0c2c47f3b4a8ee27443a885a60f7b16f3441e806d5cd1db9725"
+    }
+  },
+  "zkir": {
+    "type": "directory",
+    "noop.bzkir": {
+      "type": "file",
+      "size": 102,
+      "hash": "5a47eac4e5660793ad2cfb49acf773a24707498773a4b23f88eb4e53e6e3598c"
+    },
+    "noop.zkir": {
+      "type": "file",
+      "size": 362,
+      "hash": "6b894828e34f757fec5df0e5872a5fbede9c7cb8fa2fbbb20c7e827717914670"
+    }
+  },
+  "keys": {
+    "type": "directory",
+    "noop.prover": {
+      "type": "file",
+      "size": 58166,
+      "hash": "6fa13f54b055be31d4809c59dfd96b08e809641f43bc0d83951cbfb4162ac010"
+    },
+    "noop.verifier": {
+      "type": "file",
+      "size": 1353,
+      "hash": "e5e72349fbd569eb276a3945165659fc68daebc58b94a1d66e52b977027924ef"
+    }
+  }
+}

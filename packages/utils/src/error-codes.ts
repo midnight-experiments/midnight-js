@@ -27,14 +27,14 @@ import {
   PROTOCOL_ERROR_CATEGORIES,
   PROTOCOL_ERROR_CODES,
   type ProtocolErrorCode
-} from '@midnight-ntwrk/midnight-js-protocol/errors';
+} from '@midnightntwrk/midnight-js-protocol/errors';
 // Same leaf-subpath reasoning as above: the `types` root barrel pulls `effect`
 // and the protocol ledger namespace, neither of which reading a code needs.
 import {
   PROVIDER_ERROR_CATEGORIES,
   PROVIDER_ERROR_CODES,
   type ProviderErrorCode
-} from '@midnight-ntwrk/midnight-js-types/errors';
+} from '@midnightntwrk/midnight-js-types/errors';
 
 // Declared here, above the package that throws them, because the no-argument
 // `hasErrorCode` needs a COMPLETE registry. That form is called from `contracts`
@@ -69,12 +69,13 @@ export const CONTRACTS_ERROR_CODES = Object.freeze({
   NETWORK_VERSION_READ_FAILED: 'MIDNIGHT_JS_C_NETWORK_VERSION_READ_FAILED',
   ZSWAP_OUTPUT_UNRESOLVED: 'MIDNIGHT_JS_C_ZSWAP_OUTPUT_UNRESOLVED',
   CONTRACT_NOT_FOUND: 'MIDNIGHT_JS_C_CONTRACT_NOT_FOUND',
-  PRIVATE_STATE_NOT_FOUND: 'MIDNIGHT_JS_C_PRIVATE_STATE_NOT_FOUND'
+  PRIVATE_STATE_NOT_FOUND: 'MIDNIGHT_JS_C_PRIVATE_STATE_NOT_FOUND',
+  TX_NOT_WELL_FORMED: 'MIDNIGHT_JS_C_TX_NOT_WELL_FORMED'
 } as const);
 export type ContractsErrorCode = (typeof CONTRACTS_ERROR_CODES)[keyof typeof CONTRACTS_ERROR_CODES];
 
-// Re-exported, not re-declared: the categories are owned by `@midnight-ntwrk/midnight-js-protocol`,
-// the provider group by `@midnight-ntwrk/midnight-js-types`.
+// Re-exported, not re-declared: the categories are owned by `@midnightntwrk/midnight-js-protocol`,
+// the provider group by `@midnightntwrk/midnight-js-types`.
 export {
   MIDNIGHT_JS_ERROR_CATEGORIES,
   type MidnightJsErrorCategory,
@@ -121,7 +122,8 @@ export const CONTRACTS_ERROR_CATEGORIES: Readonly<Record<ContractsErrorCode, Mid
   [CONTRACTS_ERROR_CODES.NETWORK_VERSION_READ_FAILED]: TRANSIENT,
   [CONTRACTS_ERROR_CODES.ZSWAP_OUTPUT_UNRESOLVED]: USAGE,
   [CONTRACTS_ERROR_CODES.CONTRACT_NOT_FOUND]: USAGE,
-  [CONTRACTS_ERROR_CODES.PRIVATE_STATE_NOT_FOUND]: USAGE
+  [CONTRACTS_ERROR_CODES.PRIVATE_STATE_NOT_FOUND]: USAGE,
+  [CONTRACTS_ERROR_CODES.TX_NOT_WELL_FORMED]: REJECTED
 });
 
 export const UTILS_ERROR_CATEGORIES: Readonly<Record<UtilsErrorCode, MidnightJsErrorCategory>> = Object.freeze({

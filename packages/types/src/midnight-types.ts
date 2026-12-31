@@ -19,8 +19,8 @@ import type {
   RawTokenType,
   TransactionHash,
   TransactionId
-} from '@midnight-ntwrk/midnight-js-protocol/v9';
-import type { Contract } from '@midnight-ntwrk/midnight-js-protocol/v9/compact-js';
+} from '@midnightntwrk/midnight-js-protocol/v9';
+import type { Contract } from '@midnightntwrk/midnight-js-protocol/v9/compact-js';
 
 import type { LedgerTransaction } from './ledger-transaction';
 
@@ -307,10 +307,9 @@ export interface Ledger9FinalizedTxData extends FinalizedTxRecord {
    */
   readonly era: 'v9';
   /**
-   * The transaction that was finalized, as a v9 handle. Absent when the provider keeps no
-   * transaction bytes for this record.
+   * The transaction that was finalized, as a v9 handle.
    */
-  readonly tx?: LedgerTransaction<'Finalized', 'v9'>;
+  readonly tx: LedgerTransaction<'Finalized', 'v9'>;
 }
 
 /**

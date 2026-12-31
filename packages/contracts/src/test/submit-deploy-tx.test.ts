@@ -17,11 +17,11 @@ import {
   COMMON_ERROR_CODES,
   InvalidArgumentError,
   UnknownProtocolVersionError
-} from '@midnight-ntwrk/midnight-js-protocol/errors';
-import { type CompiledContract } from '@midnight-ntwrk/midnight-js-protocol/v9/compact-js';
-import type { SigningKey } from '@midnight-ntwrk/midnight-js-protocol/v9/compact-runtime';
-import { CURRENT_LEDGER_ERA } from '@midnight-ntwrk/midnight-js-protocol/version';
-import { FailEntirely, FailFallible, type PrivateStateId } from '@midnight-ntwrk/midnight-js-types';
+} from '@midnightntwrk/midnight-js-protocol/errors';
+import { type CompiledContract } from '@midnightntwrk/midnight-js-protocol/v9/compact-js';
+import type { SigningKey } from '@midnightntwrk/midnight-js-protocol/v9/compact-runtime';
+import { CURRENT_LEDGER_ERA } from '@midnightntwrk/midnight-js-protocol/version';
+import { FailEntirely, FailFallible, type PrivateStateId } from '@midnightntwrk/midnight-js-types';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { EraMismatchError, IncompleteDeployContractPrivateStateConfig, TxFailedError } from '../errors';
@@ -44,7 +44,7 @@ import {
 
 vi.mock('../unproven-deploy-tx');
 vi.mock('../submit-tx');
-vi.mock('@midnight-ntwrk/midnight-js-protocol/v9/compact-runtime');
+vi.mock('@midnightntwrk/midnight-js-protocol/v9/compact-runtime');
 
 describe('submit-deploy-tx', () => {
   let mockCompiledContract: CompiledContract.CompiledContract<any, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -242,7 +242,7 @@ describe('submit-deploy-tx', () => {
     });
 
     describe('a failed ledger 9 deploy', () => {
-      it('a failed ledger 9 deploy carries the contract address and signing key', async () => {
+      it('a failed ledger 9 deploy carries the contract address, the signing key and the constructor private state', async () => {
         const options = {
           compiledContract: mockCompiledContract,
           args: [],
@@ -250,7 +250,11 @@ describe('submit-deploy-tx', () => {
         };
         const deployedKey: SigningKey = { tag: 'schnorr', value: 'a1'.repeat(32) };
         const base = createMockUnprovenDeployTxData();
-        const mockUnprovenDeployTxData = { ...base, private: { ...base.private, signingKey: deployedKey } };
+        const constructorState = { minted: 'constructor-secret' };
+        const mockUnprovenDeployTxData = {
+          ...base,
+          private: { ...base.private, signingKey: deployedKey, initialPrivateState: constructorState }
+        };
         vi.mocked(createLedger9UnprovenDeployTx).mockResolvedValue(mockUnprovenDeployTxData);
         vi.mocked(submitLedger9Payload).mockResolvedValue(createMockFinalizedTxData(FailFallible));
 
@@ -261,6 +265,7 @@ describe('submit-deploy-tx', () => {
         expect((caught as TxFailedError).contractAddress).toBe(mockUnprovenDeployTxData.public.contractAddress);
         expect((caught as TxFailedError).signingKey).toBe(deployedKey);
         expect((caught as TxFailedError).message).not.toContain(deployedKey.value);
+        expect((caught as TxFailedError).privateState).toBe(constructorState);
       });
     });
 

@@ -13,7 +13,7 @@ that way here.
 
 The code is `packages/contracts/src/errors.ts`. The remediation an error asks
 for is a separate thread — see [ForkCrossedRemediation](./stale-head-remediation.md).
-The order a retained-era operation runs in, which fixes where each refusal can
+The order a ledger 8 operation runs in, which fixes where each refusal can
 sit, is [KeepStatePipeline](./keep-state-pipeline.md).
 
 ## One class per fault
@@ -47,7 +47,8 @@ Its constructor is `TxFailedError(operation, record, details)`:
   `record.era` before `record.tx` is touched. The message names the status, the
   transaction id and hash, the block height and the failed segments; every
   other field is read from `record`.
-- `contractAddress`, `circuitId` and `signingKey` are optional members. The
+- `contractAddress`, `circuitId`, `signingKey` and `privateState` are optional
+  members. `privateState` is set by a call or a deploy. The
   constructor requires the ones each operation always has: `contractAddress`
   and `signingKey` for a deploy or a replacement, `contractAddress` and
   `circuitId` for a verifier key update, `circuitId` for a call. A ledger 9
@@ -146,7 +147,7 @@ Before that check each state is rebuilt from its `era` and `serialize()` with th
 `fromBytes` of the class of its kind (`SerializedContractState`,
 `SerializedLedgerParameters`, `SerializedZswapChainState`). The class guards, such as
 `SerializedContractState.isSerializedContractState`, answer `false` for
-a state made by a second installed copy of `@midnight-ntwrk/midnight-js-types`,
+a state made by a second installed copy of `@midnightntwrk/midnight-js-types`,
 and a dApp can end up with two copies the same way it ends up with two runtimes.
 Refusing such a state would name a provider fault where there is none. The
 rebuild checks the tag again, so forged bytes and a state of another kind are
@@ -173,7 +174,7 @@ dApp to pass a decoder it never passed.
 
 Building a transaction's Zswap offer for a spend of a coin the contract already
 holds on chain needs the contract's Zswap CHAIN state, to locate the coin's
-commitment in the chain's Merkle tree. The retained-era pipeline does not read
+commitment in the chain's Merkle tree. The ledger 8 pipeline does not read
 one. A coin the same call produced needs no chain state — it is paired with its
 own output as a transient — which is why only spends of previously held coins
 are refused. The other reason, `'unmappable-recipient'`, refuses a shielded
@@ -184,7 +185,7 @@ condition surfaced as a bare assertion inside the offer builder, naming neither
 the era nor the circuit, which told a caller nothing about why its call could not
 be composed.
 
-The fix is to supply the retained-era path with a Zswap chain state, tracked
+The fix is to supply the ledger 8 path with a Zswap chain state, tracked
 separately. Until then this refuses in the caller's own test run rather than in
 production.
 
@@ -201,7 +202,7 @@ scope of the era the head is on.
 
 ## After submission, the signing key rides along
 
-The retained-era deploy path has a region that begins the moment a deployment is
+The ledger 8 deploy path has a region that begins the moment a deployment is
 submitted. Inside it, a deployment may exist on chain under a maintenance
 authority whose key this process is the only holder of. Every error raised in
 that region carries the key.
@@ -243,8 +244,18 @@ ahead of it is raised with no key having been sampled.
 `TxFailedError.signingKey` (after a failed deploy or replacement),
 `Ledger8UnconfirmedError.signingKey` and `Ledger8NotStoredError.signingKey` are
 referenced in their classes' documentation but never interpolated into a
-message. An error message reaches logs and issue trackers, and each may be the
-only copy of the authority over a deployment or a replacement that landed.
+message. An error message reaches logs and issue trackers. The two `Ledger8*`
+keys may be the only copy of the authority over a deployment or a replacement
+that landed. The `TxFailedError` key authorizes nothing when the message says the
+deploy or replacement was not applied: do not store it. When the message says the
+operation may have landed, read the chain first, and store the key only if it
+landed.
+
+`TxFailedError.privateState` follows the same rule: never in the message, not
+enumerable, and never stored. A call carries the next private state it computed, a
+deploy the private state its constructor produced. Neither can be derived again, so
+the error is the only copy. The caller reads the chain and decides whether to store
+it. A scope carries only the state after its last call.
 
 The key is not enumerable either. `Object.keys`, object spread, `JSON.stringify`
 and a logger that serializes the properties of an error leave it out; the
@@ -255,9 +266,8 @@ caller reads it as `error.signingKey`.
 A failed deploy and a failed call are the same class, `TxFailedError`, but the
 remediation in the message differs by `operation` — the same reason
 `ForkCrossedDuringOperationError` writes a deploy's remediation separately. A failed call can simply be run again. A failed deploy
-cannot be retried blindly: a deploy mints a fresh nonce, so a second attempt
-lands at a DIFFERENT address, and repeating one that in fact finalized leaves two
-copies of the contract on chain.
+left no contract, and a new attempt mints a fresh nonce, so it lands at a
+different address, unless the message says the deploy may have landed.
 
 ## Messages state the consequence per status
 
@@ -267,14 +277,17 @@ two differ.
 With the whole transaction rejected, nothing landed. With a fallible-phase
 failure, every guaranteed effect is kept — and this pipeline places every
 movement it makes in the guaranteed segment, so the chain moved while the private
-state was not stored.
+state was not stored. The error hands that private state back on `privateState`.
 
-For a deploy the difference *is* the remediation. A `ContractDeploy` sits in the
-Intent, which is the guaranteed part, so on `FailFallible` the contract DID land,
-under the maintenance authority built from the error's signing key. A single
-message saying nothing local refers to the address would let that caller conclude
-nothing happened, and never go looking for a deployment it owns and cannot
-maintain.
+Contract deployment and maintenance updates are the exception. The ledger applies
+them only in the fallible phase, and a failed fallible segment is dropped whole.
+When theirs is the only fallible segment in the record, `FailFallible` means the
+contract was not deployed and the maintenance update was not applied. Only the
+guaranteed effects, such as fees, are kept. Each fallible segment commits or rolls back on its
+own, so a transaction with more than one (another transaction merged into it, for
+example) can fail in a different segment while the deploy or update lands. Then, and
+when the record names no segments, the message says the operation may have landed
+and asks the caller to read the chain.
 
 ## When no diagnosis can be made
 
